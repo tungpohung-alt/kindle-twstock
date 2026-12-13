@@ -7,6 +7,8 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local VerticalSpan = require("ui/widget/verticalspan")
 local TextWidget = require("ui/widget/textwidget")
 local Widget = require("ui/widget/widget")
+local ButtonDialog = require("ui/widget/buttondialog")
+local InfoMessage = require("ui/widget/infomessage")
 local GestureRange = require("ui/gesturerange")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
@@ -18,34 +20,123 @@ local https = require("ssl.https")
 local ltn12 = require("ltn12")
 local json = require("json")
 
-pcall(function() https.TIMEOUT = 6 end)
+local ok_net, NetworkMgr = pcall(require, "ui/network/manager")
+if not ok_net then NetworkMgr = nil end
+
+pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
 
+-- 供 index.html 同步解析的核心排程常數（請維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
 local CLOSE_HOUR, CLOSE_MIN = 13, 30
 local WEEKDAYS_ONLY         = true
-local IDLE_RETURN_SECONDS   = 120   -- 盤中看年/月曆閒置幾秒自動回看盤
-
-local FL_AUTO_OFF_ENABLED   = true  -- 背光無觸碰自動關閉
-local FL_AUTO_OFF_SECONDS   = 30    -- 觸碰後亮燈秒數（時間到自動熄滅）
-local FL_TOUCH_LEVEL        = 10    -- 觸碰喚醒時的保底亮度 (Kindle Voyage: 1~24)
-local KEEP_AWAKE_FOREVER    = true  -- 看板顯示期間永遠不休眠
-
--- 高雄市三民區大昌二路28號座標與快取設定
-local WEATHER_LAT           = 22.6468
-local WEATHER_LON           = 120.3323
-local WEATHER_LABEL         = "大昌"
-local WEATHER_CACHE_SECONDS = 1800  -- 每 30 分鐘更新一次天氣
+local IDLE_RETURN_SECONDS   = 120
 
 local TARGET_STOCKS = {
     { code = "^TWII",   name = "加權指數" },
     { code = "0050.TW", name = "元大台灣50" },
 }
 
+-- 公司所在位置經緯度（目前為高雄，可視需要微調）
+local WEATHER_LAT        = 22.6468
+local WEATHER_LON        = 120.3323
+local KEEP_AWAKE_FOREVER = true
+local PREFS_PATH         = "/mnt/us/koreader/plugins/twstock.koplugin/user_prefs.json"
+
+-- 預設實機設定（可於頂部中央隱藏選單調整並永久保存）
+local DEFAULT_PREFS = {
+    style_mode          = "high_contrast", -- "high_contrast" | "pure_black" | "classic"
+    cal_font_size       = 19,              -- 17 ~ 21
+    cal_bold            = true,            -- true | false
+    stock_refresh_min   = 5,               -- 1, 3, 5, 10, 15 分鐘
+    weather_refresh_min = 30,              -- 15, 30, 60, 120 分鐘
+    fl_auto_off_sec     = 30,              -- 0(不自動關), 15, 30, 60 秒
+    fl_touch_level      = 10,              -- 4, 8, 10, 14, 18
+}
+
+-- 灰階安全定義（相容各版本 KOReader Blitbuffer）
+local COLOR_BG_WKND  = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE
+local COLOR_FILL_UP  = Blitbuffer.COLOR_GRAY_D or Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_GRAY
+local COLOR_FILL_DN  = Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_GRAY
+local COLOR_BASELINE = Blitbuffer.COLOR_GRAY_5 or Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_BLACK
+
 local WDAY_ZH = { "日", "一", "二", "三", "四", "五", "六" }
 
+local STYLE_OPTIONS = { "high_contrast", "pure_black", "classic" }
+local STYLE_LABELS = {
+    high_contrast = "極限粗黑+淺灰底",
+    pure_black    = "純黑框線(零灰字)",
+    classic       = "原始灰字",
+}
+local FONT_SIZE_OPTIONS     = { 17, 18, 19, 20, 21 }
+local STOCK_MIN_OPTIONS     = { 1, 3, 5, 10, 15 }
+local WEATHER_MIN_OPTIONS   = { 15, 30, 60, 120 }
+local FL_SEC_OPTIONS        = { 0, 15, 30, 60 }
+local FL_LEVEL_OPTIONS      = { 4, 8, 10, 14, 18 }
+
+local function cycleOption(list, current)
+    for i, v in ipairs(list) do
+        if v == current then
+            return list[(i % #list) + 1]
+        end
+    end
+    return list[1]
+end
+
+function App:loadPrefs(ctx)
+    if ctx.prefs then return ctx.prefs end
+    local prefs = {}
+    for k, v in pairs(DEFAULT_PREFS) do
+        prefs[k] = v
+    end
+    local f = io.open(PREFS_PATH, "r")
+    if f then
+        local content = f:read("*a")
+        f:close()
+        if content and content ~= "" then
+            local ok, decoded = pcall(json.decode, content)
+            if ok and type(decoded) == "table" then
+                for k, default_v in pairs(DEFAULT_PREFS) do
+                    if type(decoded[k]) == type(default_v) then
+                        prefs[k] = decoded[k]
+                    end
+                end
+            end
+        end
+    end
+    ctx.prefs = prefs
+    return prefs
+end
+
+function App:savePrefs(ctx)
+    if not ctx.prefs then return end
+    local ok, encoded = pcall(json.encode, ctx.prefs)
+    if ok and encoded then
+        local f = io.open(PREFS_PATH, "w")
+        if f then
+            f:write(encoded)
+            f:close()
+        end
+    end
+end
+
+function App:hasWifi()
+    if not NetworkMgr then return true end
+    local ok, connected = pcall(function()
+        if NetworkMgr.isConnected then
+            return NetworkMgr:isConnected()
+        elseif NetworkMgr.isWifiOn then
+            return NetworkMgr:isWifiOn()
+        end
+        return true
+    end)
+    if ok then return connected == true end
+    return true
+end
+
 function App:httpGet(url, no_cache_buster)
+    if not self:hasWifi() then return nil end
     local resp = {}
     local target_url = url
     if not no_cache_buster then
@@ -85,8 +176,14 @@ function App:weatherCodeToText(code)
 end
 
 function App:getWeatherText(ctx, force_fetch)
+    if not self:hasWifi() then
+        return "離線"
+    end
+    local prefs = self:loadPrefs(ctx)
+    local cache_sec = (prefs.weather_refresh_min or 30) * 60
     local now_ts = os.time()
-    if not force_fetch and ctx.weather_cache and (now_ts - ctx.weather_cache.fetched_at) < WEATHER_CACHE_SECONDS then
+
+    if not force_fetch and ctx.weather_cache and (now_ts - ctx.weather_cache.fetched_at) < cache_sec then
         return ctx.weather_cache.text
     end
 
@@ -107,22 +204,24 @@ function App:getWeatherText(ctx, force_fetch)
             end
             local txt
             if type(rain) == "number" then
-                txt = string.format("%s %d°C %s %d%%", WEATHER_LABEL, temp, desc, math.floor(rain + 0.5))
+                txt = string.format("%d°C %s %d%%", temp, desc, math.floor(rain + 0.5))
             else
-                txt = string.format("%s %d°C %s", WEATHER_LABEL, temp, desc)
+                txt = string.format("%d°C %s", temp, desc)
             end
             ctx.weather_cache = { text = txt, fetched_at = now_ts }
+            ctx.net_failed = false
             return txt
         end
     end
 
-    -- 抓取失敗時保留舊快取（或顯示預設），並設為 60 秒後自動重試
-    local fallback = (ctx.weather_cache and ctx.weather_cache.text) or (WEATHER_LABEL .. " --°C")
-    ctx.weather_cache = { text = fallback, fetched_at = now_ts - WEATHER_CACHE_SECONDS + 60 }
+    -- 抓取失敗（如連上內網但無法上網）
+    local fallback = (ctx.weather_cache and ctx.weather_cache.text) or "離線"
+    ctx.weather_cache = { text = fallback, fetched_at = now_ts - cache_sec + 180 }
     return fallback
 end
 
 function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
+    local prefs = self:loadPrefs(ctx)
     local now = os.date("*t")
     local time_str = self:formatTime12(now)
     local wday_str = WDAY_ZH[now.wday] or ""
@@ -142,6 +241,7 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
             TextWidget:new{
                 text = left_label,
                 face = Font:getFace("cfont", 19),
+                bold = true,
             },
         },
     }
@@ -157,7 +257,8 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
             dimen = { w = mid_w, h = bar_inner_h },
             TextWidget:new{
                 text = center_text,
-                face = Font:getFace("cfont", 18),
+                face = Font:getFace("cfont", 19),
+                bold = prefs.cal_bold,
                 max_width = mid_w - Screen:scaleBySize(8),
             },
         },
@@ -175,6 +276,7 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
             TextWidget:new{
                 text = right_label,
                 face = Font:getFace("cfont", 19),
+                bold = true,
             },
         },
     }
@@ -236,8 +338,9 @@ function App:clearFrontlightTimer(ctx)
     end
 end
 
-function App:turnOffFrontlightNow()
-    if not FL_AUTO_OFF_ENABLED then return end
+function App:turnOffFrontlightNow(ctx)
+    local prefs = self:loadPrefs(ctx)
+    if (prefs.fl_auto_off_sec or 0) <= 0 then return end
     pcall(function()
         if Device:hasFrontlight() then
             local powerd = Device:getPowerDevice()
@@ -249,7 +352,10 @@ function App:turnOffFrontlightNow()
 end
 
 function App:wakeFrontlight(ctx)
-    if not FL_AUTO_OFF_ENABLED then return end
+    local prefs = self:loadPrefs(ctx)
+    local sec = prefs.fl_auto_off_sec or 0
+    if sec <= 0 then return end
+
     self:clearFrontlightTimer(ctx)
     local app = self
     pcall(function()
@@ -260,21 +366,22 @@ function App:wakeFrontlight(ctx)
                     powerd:turnOnFrontlight()
                 end
                 if powerd:frontlightIntensity() <= 0 then
-                    powerd:setIntensity(FL_TOUCH_LEVEL)
+                    powerd:setIntensity(prefs.fl_touch_level or 10)
                 end
             end
         end
     end)
     ctx.fl_off_task = function()
         ctx.fl_off_task = nil
-        app:turnOffFrontlightNow()
+        app:turnOffFrontlightNow(ctx)
     end
-    UIManager:scheduleIn(FL_AUTO_OFF_SECONDS, ctx.fl_off_task)
+    UIManager:scheduleIn(sec, ctx.fl_off_task)
 end
 
 function App:ensureFrontlightOffIfIdle(ctx)
-    if FL_AUTO_OFF_ENABLED and not ctx.fl_off_task then
-        self:turnOffFrontlightNow()
+    local prefs = self:loadPrefs(ctx)
+    if (prefs.fl_auto_off_sec or 0) > 0 and not ctx.fl_off_task then
+        self:turnOffFrontlightNow(ctx)
     end
 end
 
@@ -288,10 +395,13 @@ end
 function App:resetIdleTimer(ctx)
     self:clearIdleTimer(ctx)
     local app = self
+    -- 無網路或網路失效時不啟動自動切回看盤倒數
+    if not app:hasWifi() or ctx.net_failed then return end
     if app:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
         ctx.idle_task = function()
             ctx.idle_task = nil
-            if app:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+            if app:hasWifi() and not ctx.net_failed and app:isMarketHours()
+                and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
                 ctx.manual_override = false
                 app:showDashboard(ctx, false, "full", true, false)
             end
@@ -300,10 +410,161 @@ function App:resetIdleTimer(ctx)
     end
 end
 
+function App:closeSettingsDialog(ctx)
+    if ctx.settings_dialog then
+        UIManager:close(ctx.settings_dialog)
+        ctx.settings_dialog = nil
+    end
+end
+
+function App:redrawCurrentView(ctx, refresh_type, force_fetch_stock)
+    local mode = ctx.current_mode
+    if mode == "stock" then
+        self:showDashboard(ctx, nil, refresh_type or "full", force_fetch_stock == true, false)
+    elseif mode == "month_cal" and ctx.focus_year and ctx.focus_month then
+        self:showThreeMonthCalendar(ctx, ctx.focus_year, ctx.focus_month, refresh_type or "full", false)
+    else
+        self:showYearCalendar(ctx, refresh_type or "full", false)
+    end
+end
+
+-- 隱藏式實機設定面板（點擊頂部中央時間/天氣區開啟，平常畫面完全看不出來）
+function App:showSettingsDialog(ctx)
+    local app = self
+    app:wakeFrontlight(ctx)
+    app:closeSettingsDialog(ctx)
+
+    local prefs = app:loadPrefs(ctx)
+    local style_txt = STYLE_LABELS[prefs.style_mode] or STYLE_LABELS.high_contrast
+    local bold_txt = prefs.cal_bold and "粗體 (清晰)" or "標準"
+    local fl_txt = (prefs.fl_auto_off_sec > 0) and (prefs.fl_auto_off_sec .. " 秒自動關") or "關閉 (手動)"
+
+    local function updateAndReopen(mutator)
+        mutator()
+        app:savePrefs(ctx)
+        app:closeSettingsDialog(ctx)
+        app:redrawCurrentView(ctx, "ui", false)
+        app:showSettingsDialog(ctx)
+    end
+
+    local dialog = ButtonDialog:new{
+        title = "看板隱藏設定 (點頂部中央開啟 / 自動保存)",
+        title_align = "center",
+        buttons = {
+            {
+                {
+                    text = "日期對比風格：" .. style_txt,
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.style_mode = cycleOption(STYLE_OPTIONS, prefs.style_mode)
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = "年曆字級：" .. tostring(prefs.cal_font_size),
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.cal_font_size = cycleOption(FONT_SIZE_OPTIONS, prefs.cal_font_size)
+                        end)
+                    end,
+                },
+                {
+                    text = "字體粗細：" .. bold_txt,
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.cal_bold = not prefs.cal_bold
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = "股市更新：" .. tostring(prefs.stock_refresh_min) .. " 分",
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.stock_refresh_min = cycleOption(STOCK_MIN_OPTIONS, prefs.stock_refresh_min)
+                        end)
+                    end,
+                },
+                {
+                    text = "天氣更新：" .. tostring(prefs.weather_refresh_min) .. " 分",
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.weather_refresh_min = cycleOption(WEATHER_MIN_OPTIONS, prefs.weather_refresh_min)
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = "背光熄滅：" .. fl_txt,
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.fl_auto_off_sec = cycleOption(FL_SEC_OPTIONS, prefs.fl_auto_off_sec)
+                            if prefs.fl_auto_off_sec == 0 then
+                                app:clearFrontlightTimer(ctx)
+                            end
+                        end)
+                    end,
+                },
+                {
+                    text = "觸碰亮度：" .. tostring(prefs.fl_touch_level),
+                    callback = function()
+                        updateAndReopen(function()
+                            prefs.fl_touch_level = cycleOption(FL_LEVEL_OPTIONS, prefs.fl_touch_level)
+                            pcall(function()
+                                if Device:hasFrontlight() then
+                                    local powerd = Device:getPowerDevice()
+                                    if powerd then powerd:setIntensity(prefs.fl_touch_level) end
+                                end
+                            end)
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = "立即刷新天氣",
+                    callback = function()
+                        app:closeSettingsDialog(ctx)
+                        app:getWeatherText(ctx, true)
+                        app:redrawCurrentView(ctx, "full", false)
+                    end,
+                },
+                {
+                    text = "恢復預設值",
+                    callback = function()
+                        updateAndReopen(function()
+                            for k, v in pairs(DEFAULT_PREFS) do
+                                prefs[k] = v
+                            end
+                        end)
+                    end,
+                },
+            },
+            {
+                {
+                    text = "完成並套用",
+                    callback = function()
+                        app:closeSettingsDialog(ctx)
+                        app:redrawCurrentView(ctx, "full", false)
+                    end,
+                },
+            },
+        },
+    }
+
+    ctx.settings_dialog = dialog
+    UIManager:show(dialog)
+end
+
+-- 回傳 quote, is_live_ok
 function App:fetchQuoteWithChart(ctx, symbol, force_fetch)
     ctx.quote_cache = ctx.quote_cache or {}
     if not force_fetch and ctx.quote_cache[symbol] then
-        return ctx.quote_cache[symbol]
+        return ctx.quote_cache[symbol], true
     end
 
     local url = "https://query1.finance.yahoo.com/v8/finance/chart/" .. symbol .. "?interval=5m&range=1d"
@@ -315,50 +576,51 @@ function App:fetchQuoteWithChart(ctx, symbol, force_fetch)
             local meta = res.meta
             local price = meta.regularMarketPrice
             local prev = meta.chartPreviousClose
-            local diff = price - prev
-            local pct = (diff / prev) * 100
-            local arrow = diff >= 0 and "▲" or "▼"
+            if type(price) == "number" and type(prev) == "number" and prev > 0 then
+                local diff = price - prev
+                local pct = (diff / prev) * 100
+                local arrow = diff >= 0 and "▲" or "▼"
 
-            local points = {}
-            if res.indicators and res.indicators.quote and res.indicators.quote[1] then
-                local closes = res.indicators.quote[1].close or {}
-                for _, v in ipairs(closes) do
-                    if type(v) == "number" then
-                        table.insert(points, v)
+                local points = {}
+                if res.indicators and res.indicators.quote and res.indicators.quote[1] then
+                    local closes = res.indicators.quote[1].close or {}
+                    for _, v in ipairs(closes) do
+                        if type(v) == "number" then
+                            table.insert(points, v)
+                        end
                     end
                 end
-            end
-            if #points == 0 then
-                points = { prev, price }
-            end
+                if #points == 0 then
+                    points = { prev, price }
+                end
 
-            local q = {
-                arrow = arrow,
-                is_up = diff >= 0,
-                price = string.format("%.2f", price),
-                change = string.format("%+.2f (%+.2f%%)", diff, pct),
-                prev = prev,
-                points = points,
-            }
-            ctx.quote_cache[symbol] = q
-            ctx.quote_updated_str = self:formatTime12(os.date("*t"))
-            return q
+                local high_v, low_v = points[1], points[1]
+                for _, v in ipairs(points) do
+                    if v > high_v then high_v = v end
+                    if v < low_v then low_v = v end
+                end
+
+                local q = {
+                    arrow = arrow,
+                    is_up = diff >= 0,
+                    price = string.format("%.2f", price),
+                    change = string.format("%+.2f (%+.2f%%)", diff, pct),
+                    prev = prev,
+                    high = high_v,
+                    low = low_v,
+                    points = points,
+                }
+                ctx.quote_cache[symbol] = q
+                ctx.quote_updated_str = self:formatTime12(os.date("*t"))
+                return q, true
+            end
         end
     end
 
-    if ctx.quote_cache[symbol] then
-        return ctx.quote_cache[symbol]
-    end
-    return {
-        arrow = "-",
-        is_up = true,
-        price = "讀取失敗",
-        change = "--",
-        prev = 100,
-        points = { 100, 100 },
-    }
+    return nil, false
 end
 
+-- 高對比雙向基準線走勢圖：平盤基準虛線 + 上方(漲區)平滑淺灰填色 + 下方(跌區)直紋影線
 function App:buildChartWidget(points, prev_close, chart_w, chart_h)
     local min_v, max_v = prev_close, prev_close
     for _, v in ipairs(points) do
@@ -366,9 +628,9 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
         if v > max_v then max_v = v end
     end
     local span = max_v - min_v
-    if span < 0.0001 then span = 1 end
-    min_v = min_v - span * 0.1
-    max_v = max_v + span * 0.1
+    if span < 0.0001 then span = math.max(1, math.abs(prev_close) * 0.01) end
+    min_v = min_v - span * 0.12
+    max_v = max_v + span * 0.12
     span = max_v - min_v
 
     local ChartWidget = Widget:extend{
@@ -379,30 +641,75 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
         return Geom:new{ w = self.width, h = self.height }
     end
     function ChartWidget:paintTo(bb, x, y)
-        local pad_x = Screen:scaleBySize(6)
-        local pad_y = Screen:scaleBySize(8)
-        local w = self.width - pad_x * 2
-        local h = self.height - pad_y * 2
+        local pad_x = Screen:scaleBySize(8)
+        local pad_y = Screen:scaleBySize(10)
+        local w = math.max(10, self.width - pad_x * 2)
+        local h = math.max(10, self.height - pad_y * 2)
         local ox, oy = x + pad_x, y + pad_y
 
+        local function clampY(py)
+            if py < oy then return oy end
+            if py > oy + h then return oy + h end
+            return py
+        end
+
         local function valToY(val)
-            return math.floor(oy + h - ((val - min_v) / span) * h)
+            return clampY(math.floor(oy + h - ((val - min_v) / span) * h))
         end
 
         local prev_y = valToY(prev_close)
+        local n = #points
+
+        -- 1. 先繪製平盤上下雙區對比填色（漲區平滑淺灰 / 跌區直紋影線）
+        if n >= 2 then
+            local step_x = w / math.max(1, n - 1)
+            for i = 1, n - 1 do
+                local x1 = math.floor(ox + (i - 1) * step_x)
+                local y1 = valToY(points[i])
+                local x2 = math.floor(ox + i * step_x)
+                local y2 = valToY(points[i + 1])
+                local dx_seg = math.max(1, x2 - x1)
+
+                for px = x1, x2 do
+                    local t = (x2 == x1) and 0 or ((px - x1) / dx_seg)
+                    local py = clampY(math.floor(y1 + (y2 - y1) * t))
+                    if py < prev_y then
+                        local fill_h = prev_y - py
+                        if fill_h > 0 then
+                            bb:paintRect(px, py, 1, fill_h, COLOR_FILL_UP)
+                        end
+                    elseif py > prev_y then
+                        if ((px - ox) % 6) < 2 then
+                            local fill_h = py - prev_y
+                            if fill_h > 0 then
+                                bb:paintRect(px, prev_y + 1, 1, fill_h, COLOR_FILL_DN)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 2. 繪製昨收平盤基準虛線＋左右端點純黑刻度（壓在填色之上）
         local dash = Screen:scaleBySize(8)
-        local gap = Screen:scaleBySize(6)
+        local gap = Screen:scaleBySize(5)
+        local line_h = Screen:scaleBySize(2)
         local dx = ox
         while dx < ox + w do
             local seg = math.min(dash, ox + w - dx)
-            bb:paintRect(dx, prev_y, seg, Screen:scaleBySize(2), Blitbuffer.COLOR_GRAY)
+            bb:paintRect(dx, prev_y, seg, line_h, COLOR_BASELINE)
             dx = dx + dash + gap
         end
+        local tick_w = Screen:scaleBySize(6)
+        local tick_h = Screen:scaleBySize(4)
+        bb:paintRect(ox - tick_w, prev_y - 1, tick_w, tick_h, Blitbuffer.COLOR_BLACK)
+        bb:paintRect(ox + w, prev_y - 1, tick_w, tick_h, Blitbuffer.COLOR_BLACK)
 
-        local n = #points
+        -- 3. 繪製 4px 純黑主走勢線與終點現價黑點
         if n >= 2 then
             local step_x = w / math.max(1, n - 1)
             local thick = Screen:scaleBySize(4)
+            local last_x, last_y = ox, prev_y
             for i = 1, n - 1 do
                 local x1 = math.floor(ox + (i - 1) * step_x)
                 local y1 = valToY(points[i])
@@ -415,24 +722,46 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
                     local py = math.floor(y1 + (y2 - y1) * (s / steps))
                     bb:paintRect(px - 1, py - 1, thick, thick, Blitbuffer.COLOR_BLACK)
                 end
+                last_x, last_y = x2, y2
             end
+            local dot = Screen:scaleBySize(8)
+            local half = math.floor(dot / 2)
+            bb:paintRect(last_x - half, last_y - half, dot, dot, Blitbuffer.COLOR_BLACK)
         end
     end
     return ChartWidget:new{}
 end
 
 function App:buildStockCard(item, quote, card_w, card_h)
-    local title_face  = Font:getFace("cfont", 24)
+    local title_face  = Font:getFace("cfont", 23)
+    local meta_face   = Font:getFace("cfont", 15)
     local price_face  = Font:getFace("cfont", 42)
     local change_face = Font:getFace("cfont", 22)
 
-    local header_widget = TextWidget:new{
+    local inner_w = card_w - Screen:scaleBySize(28)
+
+    local name_widget = TextWidget:new{
         text = string.format("%s  %s", item.name, item.code:gsub("%.TW", "")),
         face = title_face,
+        bold = true,
     }
+    local meta_widget = TextWidget:new{
+        text = string.format("昨收 %.1f  高 %.1f  低 %.1f", quote.prev, quote.high or quote.prev, quote.low or quote.prev),
+        face = meta_face,
+        bold = true,
+    }
+    local h_gap = math.max(8, inner_w - name_widget:getSize().w - meta_widget:getSize().w)
+    local header_row = HorizontalGroup:new{
+        align = "bottom",
+        name_widget,
+        HorizontalSpan:new{ width = h_gap },
+        meta_widget,
+    }
+
     local price_widget = TextWidget:new{
         text = quote.price,
         face = price_face,
+        bold = true,
     }
     local change_badge = FrameContainer:new{
         padding = Screen:scaleBySize(6),
@@ -442,13 +771,12 @@ function App:buildStockCard(item, quote, card_w, card_h)
         TextWidget:new{
             text = string.format("%s %s", quote.arrow, quote.change),
             face = change_face,
+            bold = true,
             fgcolor = quote.is_up and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
         },
     }
 
-    local inner_w = card_w - Screen:scaleBySize(28)
     local gap = math.max(10, inner_w - price_widget:getSize().w - change_badge:getSize().w)
-
     local top_row = HorizontalGroup:new{
         align = "center",
         price_widget,
@@ -456,12 +784,12 @@ function App:buildStockCard(item, quote, card_w, card_h)
         change_badge,
     }
 
-    local chart_h = math.max(Screen:scaleBySize(110), card_h - Screen:scaleBySize(128))
+    local chart_h = math.max(Screen:scaleBySize(110), card_h - Screen:scaleBySize(130))
     local chart_widget = self:buildChartWidget(quote.points, quote.prev, inner_w, chart_h)
 
     local content = VerticalGroup:new{
         align = "left",
-        header_widget,
+        header_row,
         VerticalSpan:new{ width = Screen:scaleBySize(4) },
         top_row,
         VerticalSpan:new{ width = Screen:scaleBySize(6) },
@@ -481,6 +809,7 @@ function App:buildStockCard(item, quote, card_w, card_h)
 end
 
 function App:closeView(ctx, is_manual, keep_timers)
+    self:closeSettingsDialog(ctx)
     if not keep_timers then
         self:clearIdleTimer(ctx)
         if ctx.refresh_task then
@@ -502,6 +831,52 @@ end
 
 function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_tick)
     local app = self
+    local prefs = app:loadPrefs(ctx)
+    local do_fetch = (force_fetch ~= false)
+
+    -- 1. 斷網保護：只要沒有 Wi-Fi，強制退回並保持在年曆畫面
+    if not app:hasWifi() then
+        ctx.net_failed = true
+        ctx.net_retry_after = os.time() + 180
+        if ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
+            app:showYearCalendar(ctx, "full", false)
+        end
+        if is_manual then
+            UIManager:show(InfoMessage:new{ text = "目前無網路，維持年曆顯示。", timeout = 2 })
+        end
+        return false
+    end
+
+    -- 2. 先抓取報價再切換畫面；若全部失敗（連上內網但無外網）一樣強制留在年曆
+    local quotes = {}
+    local any_live_ok = false
+    for i, item in ipairs(TARGET_STOCKS) do
+        local q, ok = app:fetchQuoteWithChart(ctx, item.code, do_fetch)
+        if not q and ctx.quote_cache and ctx.quote_cache[item.code] and not do_fetch then
+            q = ctx.quote_cache[item.code]
+            ok = true
+        end
+        if ok and q then
+            any_live_ok = true
+            quotes[i] = q
+        end
+    end
+
+    if not any_live_ok then
+        ctx.net_failed = true
+        ctx.net_retry_after = os.time() + 180
+        if ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
+            app:showYearCalendar(ctx, "full", false)
+        end
+        if is_manual then
+            UIManager:show(InfoMessage:new{ text = "無法連線報價伺服器，維持年曆顯示。", timeout = 2 })
+        end
+        return false
+    end
+
+    ctx.net_failed = false
+
+    -- 3. 確認有即時資料後才繪製看盤畫面
     app:closeView(ctx, false, is_clock_tick)
     app:setKeepAwake(ctx, true)
     ctx.current_mode = "stock"
@@ -510,7 +885,6 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         ctx.manual_override = is_manual and true or false
     end
 
-    local do_fetch = (force_fetch ~= false)
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
@@ -525,16 +899,20 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     table.insert(main_group, app:buildTopBar(ctx, grid_w, header_h, btn_w, "年曆", "退出"))
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(8) })
 
-    for _, item in ipairs(TARGET_STOCKS) do
-        local quote = app:fetchQuoteWithChart(ctx, item.code, do_fetch)
+    for i, item in ipairs(TARGET_STOCKS) do
+        local quote = quotes[i] or {
+            arrow = "-", is_up = true, price = "--", change = "--",
+            prev = 100, high = 100, low = 100, points = { 100, 100 },
+        }
         table.insert(main_group, app:buildStockCard(item, quote, card_w, card_h))
         table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(8) })
     end
 
     local updated_t = ctx.quote_updated_str or app:formatTime12(os.date("*t"))
     local footer = TextWidget:new{
-        text = string.format("報價更新 %s | 虛線為昨收平盤 | 輕點螢幕切至年曆", updated_t),
+        text = string.format("更新 %s | 虛線=昨收平盤 (上淺灰漲 / 下影線跌) | 輕點畫面切年曆", updated_t),
         face = Font:getFace("cfont", 15),
+        bold = true,
     }
     table.insert(main_group, footer)
 
@@ -573,10 +951,16 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         local ev = ges or arg
         local pos = ev and ev.pos
         if pos and pos.x and pos.y then
-            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14))
-                and pos.x >= (screen_w - pad_x - btn_w - Screen:scaleBySize(24)) then
-                app:closeView(ctx, true, false)
-                return true
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+                if pos.x >= right_lim then
+                    app:closeView(ctx, true, false)
+                    return true
+                elseif pos.x > left_lim and pos.x < right_lim then
+                    app:showSettingsDialog(ctx)
+                    return true
+                end
             end
         end
         ctx.manual_override = true
@@ -590,17 +974,68 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     app:ensureFrontlightOffIfIdle(ctx)
 
     if not is_clock_tick then
+        local refresh_sec = math.max(60, (prefs.stock_refresh_min or 5) * 60)
         ctx.refresh_task = function()
             if ctx.current_mode == "stock" and ctx.screen_widget then
                 app:showDashboard(ctx, ctx.manual_override, "full", true, false)
             end
         end
-        UIManager:scheduleIn(300, ctx.refresh_task)
+        UIManager:scheduleIn(refresh_sec, ctx.refresh_task)
     end
+    return true
+end
+
+-- 共用日期格建構器（支援三種高對比電子紙風格與自訂字級粗細）
+function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_wknd)
+    local style = prefs.style_mode or "high_contrast"
+    local bg = Blitbuffer.COLOR_WHITE
+    local fg = Blitbuffer.COLOR_BLACK
+    local border = 0
+    local b_color = Blitbuffer.COLOR_BLACK
+
+    if is_today then
+        bg = Blitbuffer.COLOR_BLACK
+        fg = Blitbuffer.COLOR_WHITE
+    elseif valid and is_wknd then
+        if style == "high_contrast" then
+            bg = COLOR_BG_WKND
+            fg = Blitbuffer.COLOR_BLACK
+        elseif style == "pure_black" then
+            bg = Blitbuffer.COLOR_WHITE
+            fg = Blitbuffer.COLOR_BLACK
+            border = 1
+            b_color = COLOR_BASELINE
+        else
+            bg = Blitbuffer.COLOR_WHITE
+            fg = Blitbuffer.COLOR_GRAY
+        end
+    end
+
+    local inner_w = math.max(4, w - border * 2)
+    local inner_h = math.max(4, h - border * 2)
+
+    return FrameContainer:new{
+        width = w,
+        height = h,
+        padding = 0,
+        bordersize = border,
+        color = b_color,
+        background = bg,
+        CenterContainer:new{
+            dimen = { w = inner_w, h = inner_h },
+            TextWidget:new{
+                text = valid and text_str or "",
+                face = Font:getFace("cfont", font_size),
+                bold = prefs.cal_bold,
+                fgcolor = fg,
+            },
+        },
+    }
 end
 
 function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local app = self
+    local prefs = app:loadPrefs(ctx)
     app:closeView(ctx, false, is_clock_tick)
     app:setKeepAwake(ctx, true)
     ctx.current_mode = "year_cal"
@@ -632,6 +1067,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
 
     local month_rects = {}
+    local date_font = prefs.cal_font_size or 19
 
     for r = 0, 3 do
         local m_row = HorizontalGroup:new{ align = "top" }
@@ -654,6 +1090,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                 TextWidget:new{
                     text = string.format(" %d月", m),
                     face = Font:getFace("cfont", 22),
+                    bold = true,
                     fgcolor = is_cur_m and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
                 },
             }
@@ -666,22 +1103,9 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                 local is_today = (is_cur_m and valid and d_num == today)
                 local is_wknd = ((slot % 7 == 1) or (slot % 7 == 0))
 
-                local cell = FrameContainer:new{
-                    width = day_cell_w,
-                    height = day_cell_h,
-                    padding = 0,
-                    bordersize = 0,
-                    background = is_today and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
-                    CenterContainer:new{
-                        dimen = { w = day_cell_w, h = day_cell_h },
-                        TextWidget:new{
-                            text = valid and tostring(d_num) or "",
-                            face = Font:getFace("cfont", 17),
-                            fgcolor = is_today and Blitbuffer.COLOR_WHITE
-                                or (is_wknd and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_BLACK),
-                        },
-                    },
-                }
+                local cell = app:buildDayCell(
+                    prefs, day_cell_w, day_cell_h, tostring(d_num), date_font, valid, is_today, is_wknd
+                )
                 table.insert(d_row, cell)
                 if slot % 7 == 0 then
                     table.insert(m_box, d_row)
@@ -747,11 +1171,16 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         local pos = ev and ev.pos
         if pos and pos.x and pos.y then
             if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
-                if pos.x <= (pad_x + btn_w + Screen:scaleBySize(24)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+                if pos.x <= left_lim then
                     app:showDashboard(ctx, true, "full", true, false)
                     return true
-                elseif pos.x >= (screen_w - pad_x - btn_w - Screen:scaleBySize(24)) then
+                elseif pos.x >= right_lim then
                     app:closeView(ctx, true, false)
+                    return true
+                else
+                    app:showSettingsDialog(ctx)
                     return true
                 end
             end
@@ -775,9 +1204,10 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     end
 end
 
--- 上中下三個月垂直堆疊視圖（例如點 7 月，顯示 6、7、8 月，支援自動跨年）
+-- 上中下三個月垂直堆疊視圖（套用實機高對比與字級設定，支援跨年）
 function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, is_clock_tick)
     local app = self
+    local prefs = app:loadPrefs(ctx)
     app:closeView(ctx, false, is_clock_tick)
     app:setKeepAwake(ctx, true)
     ctx.current_mode = "month_cal"
@@ -802,6 +1232,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     table.insert(main_group, app:buildTopBar(ctx, grid_w, header_h, btn_w, "看盤", "回年曆"))
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
 
+    local base_sz = prefs.cal_font_size or 19
     local deltas = { -1, 0, 1 }
     for idx, delta in ipairs(deltas) do
         local y, m = app:shiftMonth(focus_year, focus_month, delta)
@@ -834,6 +1265,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
                 TextWidget:new{
                     text = string.format("%d 年 %02d 月", y, m),
                     face = Font:getFace("cfont", 20),
+                    bold = true,
                     fgcolor = is_focus and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
                 },
             },
@@ -843,24 +1275,28 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         local wk_row = HorizontalGroup:new{ align = "center" }
         for i, wn in ipairs(WDAY_ZH) do
             local is_wknd = (i == 1 or i == 7)
+            local wk_fg = (prefs.style_mode == "classic" and is_wknd) and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_BLACK
+            local wk_bg = (prefs.style_mode == "high_contrast" and is_wknd) and COLOR_BG_WKND or Blitbuffer.COLOR_WHITE
             table.insert(wk_row, FrameContainer:new{
                 width = cell_w,
                 height = wk_h,
                 padding = 0,
                 bordersize = 0,
-                background = Blitbuffer.COLOR_WHITE,
+                background = wk_bg,
                 CenterContainer:new{
                     dimen = { w = cell_w, h = wk_h },
                     TextWidget:new{
                         text = wn,
                         face = Font:getFace("cfont", 16),
-                        fgcolor = is_wknd and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_BLACK,
+                        bold = true,
+                        fgcolor = wk_fg,
                     },
                 },
             })
         end
         table.insert(m_box, wk_row)
 
+        local d_font = is_focus and (base_sz + 4) or (base_sz + 1)
         local d_row = HorizontalGroup:new{ align = "center" }
         for slot = 1, 42 do
             local d_num = slot - (first_wday - 1)
@@ -868,22 +1304,10 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
             local is_today = (is_cur_ym and valid and d_num == now.day)
             local is_wknd = ((slot % 7 == 1) or (slot % 7 == 0))
 
-            table.insert(d_row, FrameContainer:new{
-                width = cell_w,
-                height = cell_h,
-                padding = 0,
-                bordersize = 0,
-                background = is_today and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
-                CenterContainer:new{
-                    dimen = { w = cell_w, h = cell_h },
-                    TextWidget:new{
-                        text = valid and tostring(d_num) or "",
-                        face = Font:getFace("cfont", is_focus and 23 or 20),
-                        fgcolor = is_today and Blitbuffer.COLOR_WHITE
-                            or (is_wknd and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_BLACK),
-                    },
-                },
-            })
+            local cell = app:buildDayCell(
+                prefs, cell_w, cell_h, tostring(d_num), d_font, valid, is_today, is_wknd
+            )
+            table.insert(d_row, cell)
             if slot % 7 == 0 then
                 table.insert(m_box, d_row)
                 d_row = HorizontalGroup:new{ align = "center" }
@@ -942,10 +1366,16 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         local ev = ges or arg
         local pos = ev and ev.pos
         if pos and pos.x and pos.y then
-            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14))
-                and pos.x <= (pad_x + btn_w + Screen:scaleBySize(24)) then
-                app:showDashboard(ctx, true, "full", true, false)
-                return true
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+                if pos.x <= left_lim then
+                    app:showDashboard(ctx, true, "full", true, false)
+                    return true
+                elseif pos.x > left_lim and pos.x < right_lim then
+                    app:showSettingsDialog(ctx)
+                    return true
+                end
             end
         end
         app:showYearCalendar(ctx, "full", false)
@@ -962,9 +1392,22 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
 end
 
 function App:onTick(ctx)
+    -- 隱藏設定視窗開啟中時暫停自動重繪，避免打斷操作
+    if ctx.settings_dialog then return end
+
     local in_market = self:isMarketHours()
+    local online = self:hasWifi()
     local today_str = os.date("%Y-%m-%d")
     local cur_min_key = os.date("%Y-%m-%d %H:%M")
+
+    -- 任何時候一旦沒網路：強制保持（或立刻退回）年曆畫面
+    if not online then
+        ctx.net_failed = true
+        if ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
+            self:showYearCalendar(ctx, "full", false)
+            return
+        end
+    end
 
     if ctx.last_in_market == true and in_market == false then
         ctx.last_in_market = false
@@ -974,10 +1417,12 @@ function App:onTick(ctx)
     end
     ctx.last_in_market = in_market
 
-    if in_market then
+    if in_market and online then
         if not ctx.manual_override and ctx.current_mode ~= "stock" then
-            self:showDashboard(ctx, false, "full", true, false)
-            return
+            if not ctx.net_failed or os.time() >= (ctx.net_retry_after or 0) then
+                local ok = self:showDashboard(ctx, false, "full", true, false)
+                if ok then return end
+            end
         end
     else
         if not ctx.manual_override and ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
@@ -986,7 +1431,7 @@ function App:onTick(ctx)
         end
     end
 
-    -- 每分鐘局部刷新頂部 AM/PM 時間與天氣（不閃黑、不干擾 120 秒閒置與 5 分鐘報價排程）
+    -- 每分鐘局部更新頂部 AM/PM 時間與天氣
     if ctx.current_mode == "year_cal" then
         if ctx.cal_rendered_date ~= today_str then
             self:showYearCalendar(ctx, "full", false)
