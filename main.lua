@@ -22,6 +22,11 @@ local RAW_SYMBOLS_URL = "https://raw.githubusercontent.com/tungpohung-alt/kindle
 local RAW_SCRIPT_URL  = "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/main.lua"
 local LOCAL_PLUGIN_PATH = "/mnt/us/koreader/plugins/twstock.koplugin/main.lua"
 
+-- 自動排程時間設定（24小時制）
+local OPEN_HOUR, OPEN_MIN   = 9, 0    -- 09:00 啟動看盤
+local CLOSE_HOUR, CLOSE_MIN = 13, 30  -- 13:30 關閉看盤（顯示底層月曆）
+local WEEKDAYS_ONLY         = true    -- true = 僅週一至週五自動開盤；false = 每天都開
+
 local TwStock = WidgetContainer:extend{
     name = "twstock",
     is_doc_only = false,
@@ -48,6 +53,49 @@ end
 
 function TwStock:init()
     self.ui.menu:registerToMainMenu(self)
+    -- KOReader 啟動後延遲 5 秒啟動每日自動排程（避免重複註冊）
+    if not _G._twstock_scheduler_started then
+        _G._twstock_scheduler_started = true
+        UIManager:scheduleIn(5, function()
+            self:startDailyScheduler()
+        end)
+    end
+end
+
+function TwStock:isMarketHours()
+    local now = os.date("*t")
+    -- wday: 1=週日, 2=週一 ... 6=週五, 7=週六
+    if WEEKDAYS_ONLY and (now.wday == 1 or now.wday == 7) then
+        return false
+    end
+    local cur_mins   = now.hour * 60 + now.min
+    local open_mins  = OPEN_HOUR * 60 + OPEN_MIN
+    local close_mins = CLOSE_HOUR * 60 + CLOSE_MIN
+    return cur_mins >= open_mins and cur_mins < close_mins
+end
+
+function TwStock:startDailyScheduler()
+    local function tick()
+        local should_open = self:isMarketHours()
+        local is_open = (self.screen_widget ~= nil)
+
+        -- 進入看盤時段且尚未開啟（僅在狀態切換邊界自動開啟，保留手動點掉的彈性）
+        if should_open and not is_open and not self.manually_closed_today then
+            self:showDashboard()
+        -- 離開看盤時段（13:30 後）且仍在看盤畫面 -> 自動關閉退回月曆
+        elseif not should_open and is_open then
+            self:closeDashboard()
+        end
+
+        -- 每天過午夜重置「手動關閉」標記
+        if not should_open then
+            self.manually_closed_today = false
+        end
+
+        -- 每 60 秒檢查一次時段狀態
+        UIManager:scheduleIn(60, tick)
+    end
+    tick()
 end
 
 function TwStock:addToMainMenu(menu_items)
@@ -57,6 +105,7 @@ function TwStock:addToMainMenu(menu_items)
             {
                 text = "啟動看盤",
                 callback = function()
+                    self.manually_closed_today = false
                     self:showDashboard()
                 end,
             },
@@ -78,7 +127,7 @@ function TwStock:selfUpdate()
             f:write(new_code)
             f:close()
             UIManager:show(InfoMessage:new{
-                text = "更新完成！請重新啟動 KOReader 套用新版排版。",
+                text = "更新完成！請重新啟動 KOReader 套用新版排程。",
             })
             return
         end
@@ -170,7 +219,10 @@ function TwStock:buildCard(item, quote, card_w)
     }
 end
 
-function TwStock:closeDashboard()
+function TwStock:closeDashboard(is_manual)
+    if is_manual then
+        self.manually_closed_today = true
+    end
     if self.refresh_task then
         UIManager:unschedule(self.refresh_task)
         self.refresh_task = nil
@@ -182,7 +234,7 @@ function TwStock:closeDashboard()
 end
 
 function TwStock:showDashboard()
-    self:closeDashboard()
+    self:closeDashboard(false)
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -207,7 +259,7 @@ function TwStock:showDashboard()
     end
 
     local footer = TextWidget:new{
-        text = string.format("更新時間: %s | 輕點螢幕退出看盤", os.date("%H:%M:%S")),
+        text = string.format("更新時間: %s | 13:30自動回月曆 (輕點退出)", os.date("%H:%M:%S")),
         face = Font:getFace("cfont", 16),
     }
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
@@ -236,7 +288,7 @@ function TwStock:showDashboard()
         },
     }
     dashboard_view.onTapClose = function()
-        self:closeDashboard()
+        self:closeDashboard(true)
         return true
     end
 
