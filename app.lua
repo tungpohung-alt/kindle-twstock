@@ -69,6 +69,8 @@ local DEFAULT_PREFS = {
     year_wd_header      = false,           -- 年曆(12 個月)視圖星期列
     wd_style            = "zh",            -- "zh" 日一二三… | "en" SMTWTFS
     touch_log           = true,            -- 觸控除錯記錄 (touch.log，確認沒問題可關)
+    page_keys           = true,            -- 實體翻頁鍵：年曆切年、三月視圖切月
+    nav_return_sec      = 60,              -- 切到別的年/月後，多久沒動自動回到今天
 }
 
 -- 內建離線備援：2026 & 2027 台灣國定假日（連網時會自動抓取官方同步 JSON 並快取）
@@ -153,6 +155,15 @@ local FL_SEC_OPTIONS       = { 0, 15, 30, 60 }
 local FL_LEVEL_OPTIONS     = { 4, 8, 10, 14, 18 }
 
 local SCALE_OPTIONS     = { 90, 100, 110, 120 }
+local NAV_RETURN_OPTIONS = { 30, 60, 120, 300 }
+
+-- Voyage 的 PagePress 鍵：下鍵(Fwd)=往後，上鍵(Back)=往前，左右兩側都收
+local function pageKeyEvents()
+    return {
+        PageNext = { { "RPgFwd" }, { "LPgFwd" } },
+        PagePrev = { { "RPgBack" }, { "LPgBack" } },
+    }
+end
 local WD_STYLE_OPTIONS  = { "zh", "en" }
 local WD_STYLE_LABELS   = { zh = "日一二", en = "SMTWTFS" }
 local WDAY_EN           = { "S", "M", "T", "W", "T", "F", "S" }
@@ -202,7 +213,8 @@ end
 -- 觸控除錯記錄：每次手勢、被擋原因、面板顯示/關閉都會寫進 touch.log (上限約 40KB)
 local TOUCH_LOG = PLUGIN_DIR .. "touch.log"
 local function touchLog(ctx, ...)
-    if ctx and ctx.prefs and ctx.prefs.touch_log == false then return end
+    local first = ...
+    if first ~= "ERROR" and ctx and ctx.prefs and ctx.prefs.touch_log == false then return end
     local parts = {}
     for _, v in ipairs({ ... }) do parts[#parts + 1] = tostring(v) end
     pcall(function()
@@ -604,6 +616,9 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     }
 
     local center_text = string.format("%02d/%02d(%s) %s | %s", now.month, now.day, wday_str, time_str, weather_str)
+    if ctx.current_mode == "year_cal" and ctx.year_view and ctx.year_view ~= now.year then
+        center_text = string.format("【%d 年】 ", ctx.year_view) .. center_text
+    end
     local top_title = FrameContainer:new{
         width = mid_w,
         height = bar_inner_h,
@@ -854,7 +869,10 @@ function App:swallowTouch(ctx, tag, arg, ges)
     if not reason and ctx.settings_editing then reason = "editing-slot" end
     if not reason and (t - (ctx.settings_closed_at or 0)) < 0.8 then reason = "just-closed" end
     if not reason and (t - (ctx.last_touch_ts or 0)) < 0.45 then reason = "debounce" end
-    if not reason then ctx.last_touch_ts = t end
+    if not reason then
+        ctx.last_touch_ts = t
+        if ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal" then self:armNavReset(ctx) end
+    end
     touchLog(ctx, tag, gname, tostring(x) .. "," .. tostring(y), reason or "PASS")
     return reason ~= nil
 end
@@ -868,8 +886,101 @@ function App:openSettingsDeferred(ctx)
     ctx.settings_page = 1
     local app = self
     UIManager:scheduleIn(0.3, function()
-        app:showSettingsDialog(ctx)
+        local ok, err = pcall(app.showSettingsDialog, app, ctx)
+        if not ok then
+            ctx.settings_opening_at = nil
+            touchLog(ctx, "ERROR", "openSettingsDeferred", err)
+        end
     end)
+end
+
+-- 切到其他年/月之後，一段時間沒動就自動回到今天
+function App:armNavReset(ctx)
+    if ctx.nav_reset_task then
+        UIManager:unschedule(ctx.nav_reset_task)
+        ctx.nav_reset_task = nil
+    end
+    local prefs = self:loadPrefs(ctx)
+    local now = os.date("*t")
+    local away = false
+    if ctx.current_mode == "year_cal" then
+        away = (ctx.year_view ~= nil and ctx.year_view ~= now.year)
+    elseif ctx.current_mode == "month_cal" and ctx.focus_year then
+        away = (ctx.focus_year ~= now.year or ctx.focus_month ~= now.month)
+    end
+    if not away then return end
+    local app = self
+    ctx.nav_reset_task = function()
+        ctx.nav_reset_task = nil
+        local ok, err = pcall(function()
+            if ctx.settings_dialog or ctx.settings_editing then
+                app:armNavReset(ctx)
+                return
+            end
+            local n = os.date("*t")
+            if ctx.current_mode == "year_cal" then
+                ctx.year_view = nil
+                app:showYearCalendar(ctx, "full", false)
+            elseif ctx.current_mode == "month_cal" then
+                app:showThreeMonthCalendar(ctx, n.year, n.month, "full", false)
+            end
+        end)
+        if not ok then touchLog(ctx, "ERROR", "navReset", err) end
+    end
+    UIManager:scheduleIn(prefs.nav_return_sec or 60, ctx.nav_reset_task)
+end
+
+-- 實體翻頁鍵：年曆 = 前/後一年，三月視圖 = 前/後一個月
+function App:onPageKey(ctx, dir)
+    local prefs = self:loadPrefs(ctx)
+    if prefs.page_keys == false then return true end
+    if ctx.settings_dialog or ctx.settings_editing then return true end
+    local t = nowTs()
+    if (t - (ctx.last_key_ts or 0)) < 0.35 then return true end
+    ctx.last_key_ts = t
+    touchLog(ctx, "pagekey", dir, ctx.current_mode)
+    self:wakeFrontlight(ctx)
+    if ctx.current_mode == "year_cal" then
+        local now = os.date("*t")
+        local y = math.max(2000, math.min(2100, (ctx.year_view or now.year) + dir))
+        ctx.year_view = (y ~= now.year) and y or nil
+        self:showYearCalendar(ctx, "partial", false)
+    elseif ctx.current_mode == "month_cal" and ctx.focus_year then
+        local y, m = self:shiftMonth(ctx.focus_year, ctx.focus_month, dir)
+        if y >= 2000 and y <= 2100 then
+            self:showThreeMonthCalendar(ctx, y, m, "partial", false)
+        end
+    end
+    self:resetIdleTimer(ctx)
+    return true
+end
+
+-- 任何手勢/按鍵處理出錯都只寫進 touch.log，不會讓 KOReader 當掉
+function App:guardView(ctx, view)
+    local orig_key = view.onKeyPress
+    if view.key_events and orig_key then
+        view.onKeyPress = function(self_, key)
+            pcall(function()
+                touchLog(ctx, "key", tostring(key and key.key), tostring(key and key.modifiers))
+            end)
+            return orig_key(self_, key)
+        end
+    end
+    local names = {}
+    for k, f in pairs(view) do
+        if type(k) == "string" and k:sub(1, 2) == "on" and type(f) == "function" then
+            names[#names + 1] = k
+        end
+    end
+    for _, k in ipairs(names) do
+        local f = view[k]
+        view[k] = function(...)
+            local ok, res = pcall(f, ...)
+            if ok then return res end
+            touchLog(ctx, "ERROR", k, res)
+            return true
+        end
+    end
 end
 
 function App:buildWeekdayRow(prefs, cell_w, wk_h, font_sz, c_wknd_fg, c_wknd_bg)
@@ -1082,6 +1193,8 @@ function App:showSettingsDialog(ctx)
                   end,
               },
               tog("觸控記錄", "touch_log") },
+            { cyc("回今天", "nav_return_sec", NAV_RETURN_OPTIONS, function(v) return v .. "秒" end),
+              tog("翻頁鍵", "page_keys") },
             { {
                   text = "刷新天氣假日",
                   callback = function()
@@ -1144,7 +1257,12 @@ function App:showSettingsDialog(ctx)
                 shown_at = nowTs()
                 ctx.settings_opened_at = shown_at
                 ctx.settings_opening_at = nil
-                UIManager:show(dialog)
+                local okshow, eshow = pcall(UIManager.show, UIManager, dialog)
+                if not okshow then
+                    ctx.settings_dialog = nil
+                    touchLog(ctx, "ERROR", "show dialog", eshow)
+                    return
+                end
                 touchLog(ctx, "dialog", "SHOWN page=" .. page)
                 ctx.settings_idle = function()
                     ctx.settings_idle = nil
@@ -1427,6 +1545,10 @@ function App:closeView(ctx, is_manual, keep_timers)
     self:closeSettingsDialog(ctx)
     if not keep_timers then
         self:clearIdleTimer(ctx)
+        if ctx.nav_reset_task then
+            UIManager:unschedule(ctx.nav_reset_task)
+            ctx.nav_reset_task = nil
+        end
         if ctx.refresh_task then
             UIManager:unschedule(ctx.refresh_task)
             ctx.refresh_task = nil
@@ -1637,6 +1759,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     end
     view.onPanToCalendar = view.onTapToCalendar
 
+    app:guardView(ctx, view)
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, refresh_type or "full")
     app:ensureFrontlightOffIfIdle(ctx)
@@ -1720,7 +1843,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     ctx.rendered_min_key = os.date("%Y-%m-%d %H:%M")
 
     local now = os.date("*t")
-    local year, cur_month, today = now.year, now.month, now.day
+    local year, cur_month, today = ctx.year_view or now.year, now.month, now.day
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -1751,7 +1874,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         local m_row = HorizontalGroup:new{ align = "top" }
         for c = 0, 2 do
             local m = r * 3 + c + 1
-            local is_cur_m = (m == cur_month)
+            local is_cur_m = (year == now.year and m == cur_month)
             local first_wday = os.date("*t", os.time{ year = year, month = m, day = 1 }).wday
             local ny = (m == 12) and (year + 1) or year
             local nm = (m == 12) and 1 or (m + 1)
@@ -1826,6 +1949,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(12)
 
     local view = InputContainer:new{
+        key_events = pageKeyEvents(),
         dimen = Geom:new{ w = screen_w, h = screen_h },
         modal = true,
         covers_fullscreen = true,
@@ -1906,12 +2030,16 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         return true
     end
     view.onPanYear = view.onTapYear
+    view.onPageNext = function() return app:onPageKey(ctx, 1) end
+    view.onPagePrev = function() return app:onPageKey(ctx, -1) end
 
+    app:guardView(ctx, view)
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, refresh_type or "full")
     app:ensureFrontlightOffIfIdle(ctx)
     if not is_clock_tick then
         app:resetIdleTimer(ctx)
+        app:armNavReset(ctx)
     end
 end
 
@@ -1923,6 +2051,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     ctx.current_mode = "month_cal"
     ctx.focus_year = focus_year
     ctx.focus_month = focus_month
+    ctx.year_view = (focus_year ~= os.date("*t").year) and focus_year or nil
     ctx.rendered_min_key = os.date("%Y-%m-%d %H:%M")
 
     local now = os.date("*t")
@@ -2035,6 +2164,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(12)
 
     local view = InputContainer:new{
+        key_events = pageKeyEvents(),
         dimen = Geom:new{ w = screen_w, h = screen_h },
         modal = true,
         covers_fullscreen = true,
@@ -2104,12 +2234,16 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         return true
     end
     view.onPanThreeMonth = view.onTapThreeMonth
+    view.onPageNext = function() return app:onPageKey(ctx, 1) end
+    view.onPagePrev = function() return app:onPageKey(ctx, -1) end
 
+    app:guardView(ctx, view)
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, refresh_type or "full")
     app:ensureFrontlightOffIfIdle(ctx)
     if not is_clock_tick then
         app:resetIdleTimer(ctx)
+        app:armNavReset(ctx)
     end
 end
 
