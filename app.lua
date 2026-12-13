@@ -442,4 +442,255 @@ function App:showYearCalendar(ctx)
             table.insert(m_box, m_title)
 
             local d_row = HorizontalGroup:new{ align = "center" }
-            for
+            for slot = 1, 42 do
+                local d_num = slot - (first_wday - 1)
+                local valid = (d_num >= 1 and d_num <= dim)
+                local is_today = (is_cur_m and valid and d_num == today)
+                local is_wknd = ((slot % 7 == 1) or (slot % 7 == 0))
+
+                local cell = FrameContainer:new{
+                    width = day_cell_w,
+                    height = day_cell_h,
+                    padding = 0,
+                    bordersize = 0,
+                    background = is_today and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
+                    CenterContainer:new{
+                        dimen = { w = day_cell_w, h = day_cell_h },
+                        TextWidget:new{
+                            text = valid and tostring(d_num) or "",
+                            face = Font:getFace("cfont", 17),
+                            fgcolor = is_today and Blitbuffer.COLOR_WHITE
+                                or (is_wknd and Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_BLACK),
+                        },
+                    },
+                }
+                table.insert(d_row, cell)
+                if slot % 7 == 0 then
+                    table.insert(m_box, d_row)
+                    d_row = HorizontalGroup:new{ align = "center" }
+                end
+            end
+
+            table.insert(m_row, m_box)
+            if c < 2 then
+                table.insert(m_row, HorizontalSpan:new{ width = col_gap })
+            end
+
+            local rx = pad_x + c * (block_w + col_gap)
+            local ry = pad_y + header_h + r * (block_h + row_gap)
+            table.insert(month_rects, {
+                month = m,
+                geom = Geom:new{ x = rx, y = ry, w = block_w, h = block_h },
+            })
+        end
+        table.insert(main_group, m_row)
+        if r < 3 then
+            table.insert(main_group, VerticalSpan:new{ width = row_gap })
+        end
+    end
+
+    local view = InputContainer:new{
+        dimen = Geom:new{ w = screen_w, h = screen_h },
+        covers_fullscreen = true,
+    }
+    -- 貼齊左上角，不經過 CenterContainer 偏移
+    view[1] = FrameContainer:new{
+        width = screen_w,
+        height = screen_h,
+        bordersize = 0,
+        padding_left = pad_x,
+        padding_top = pad_y,
+        padding_right = pad_x,
+        padding_bottom = pad_y,
+        background = Blitbuffer.COLOR_WHITE,
+        main_group,
+    }
+
+    view.ges_events = {
+        TapYear = {
+            GestureRange:new{
+                ges = "tap",
+                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+            },
+        },
+        PanYear = {
+            GestureRange:new{
+                ges = "pan_release",
+                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+            },
+        },
+    }
+    view.onTapYear = function(_, ges)
+        local pos = ges and ges.pos
+        if pos then
+            -- 點擊頂部列
+            if pos.y <= pad_y + header_h + Screen:scaleBySize(10) then
+                if pos.x <= pad_x + btn_w + Screen:scaleBySize(20) then
+                    -- 左上角「看盤」按鈕
+                    ctx.manual_override = true
+                    self:showDashboard(ctx)
+                    return true
+                elseif pos.x >= screen_w - pad_x - btn_w - Screen:scaleBySize(20) then
+                    -- 右上角「退出」按鈕
+                    self:closeView(ctx, true)
+                    return true
+                end
+            end
+            -- 點擊下方 12 個月份區塊
+            for _, mr in ipairs(month_rects) do
+                if mr.geom:contains(pos) then
+                    self:showMonthCalendar(ctx, year, mr.month)
+                    return true
+                end
+            end
+        end
+        self:resetIdleTimer(ctx)
+        return true
+    end
+    view.onPanYear = view.onTapYear
+
+    ctx.screen_widget = view
+    UIManager:show(ctx.screen_widget, "full")
+    self:resetIdleTimer(ctx)
+end
+
+-- 單月超大字體月曆（輕點任意處退回年曆）
+function App:showMonthCalendar(ctx, year, month)
+    self:closeView(ctx, false)
+    ctx.current_mode = "month_cal"
+
+    local now = os.date("*t")
+    local is_cur_ym = (now.year == year and now.month == month)
+    local today = now.day
+    local in_market = self:isMarketHours()
+
+    local first_wday = os.date("*t", os.time{ year = year, month = month, day = 1 }).wday
+    local ny = (month == 12) and (year + 1) or year
+    local nm = (month == 12) and 1 or (month + 1)
+    local dim = os.date("*t", os.time{ year = ny, month = nm, day = 0 }).day
+
+    local screen_w = Screen:getWidth()
+    local screen_h = Screen:getHeight()
+    local grid_w = screen_w - Screen:scaleBySize(16)
+    local cell_w = math.floor(grid_w / 7)
+    local cell_h = math.floor((screen_h - Screen:scaleBySize(150)) / 6)
+
+    local main_group = VerticalGroup:new{ align = "center" }
+    local hint = in_market and "輕點回年曆 / 閒置2分回看盤" or "輕點返回年曆"
+    local title = TextWidget:new{
+        text = string.format("%d 年 %02d 月 (%s)", year, month, hint),
+        face = Font:getFace("cfont", 26),
+    }
+    table.insert(main_group, title)
+    table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(10) })
+
+    local week_names = { "日", "一", "二", "三", "四", "五", "六" }
+    local h_row = HorizontalGroup:new{ align = "center" }
+    for _, wn in ipairs(week_names) do
+        table.insert(h_row, FrameContainer:new{
+            width = cell_w,
+            height = Screen:scaleBySize(38),
+            bordersize = 0,
+            background = Blitbuffer.COLOR_WHITE,
+            CenterContainer:new{
+                dimen = { w = cell_w, h = Screen:scaleBySize(38) },
+                TextWidget:new{ text = wn, face = Font:getFace("cfont", 24) },
+            },
+        })
+    end
+    table.insert(main_group, h_row)
+
+    local total_slots = math.ceil((first_wday - 1 + dim) / 7) * 7
+    local row = HorizontalGroup:new{ align = "center" }
+    for slot = 1, total_slots do
+        local d_num = slot - (first_wday - 1)
+        local valid = (d_num >= 1 and d_num <= dim)
+        local is_today = (is_cur_ym and valid and d_num == today)
+
+        table.insert(row, FrameContainer:new{
+            width = cell_w,
+            height = cell_h,
+            bordersize = 0,
+            background = is_today and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
+            CenterContainer:new{
+                dimen = { w = cell_w, h = cell_h },
+                TextWidget:new{
+                    text = valid and tostring(d_num) or "",
+                    face = Font:getFace("cfont", 36),
+                    fgcolor = is_today and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
+                },
+            },
+        })
+        if slot % 7 == 0 then
+            table.insert(main_group, row)
+            row = HorizontalGroup:new{ align = "center" }
+        end
+    end
+
+    local view = InputContainer:new{
+        dimen = Geom:new{ w = screen_w, h = screen_h },
+        covers_fullscreen = true,
+    }
+    view[1] = FrameContainer:new{
+        width = screen_w,
+        height = screen_h,
+        bordersize = 0,
+        padding = 0,
+        background = Blitbuffer.COLOR_WHITE,
+        CenterContainer:new{
+            dimen = { w = screen_w, h = screen_h },
+            main_group,
+        },
+    }
+    view.ges_events = {
+        TapBack = {
+            GestureRange:new{
+                ges = "tap",
+                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+            },
+        },
+        PanBack = {
+            GestureRange:new{
+                ges = "pan_release",
+                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+            },
+        },
+    }
+    view.onTapBack = function()
+        self:showYearCalendar(ctx)
+        return true
+    end
+    view.onPanBack = view.onTapBack
+
+    ctx.screen_widget = view
+    UIManager:show(ctx.screen_widget, "full")
+    self:resetIdleTimer(ctx)
+end
+
+function App:onTick(ctx)
+    local in_market = self:isMarketHours()
+    if ctx.last_in_market == true and in_market == false then
+        ctx.last_in_market = false
+        ctx.manual_override = false
+        self:showYearCalendar(ctx)
+        return
+    end
+    ctx.last_in_market = in_market
+
+    if in_market then
+        if not ctx.manual_override and ctx.current_mode ~= "stock" then
+            self:showDashboard(ctx)
+        end
+    else
+        if not ctx.manual_override and ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
+            self:showYearCalendar(ctx)
+        elseif ctx.current_mode == "year_cal" then
+            local today_str = os.date("%Y-%m-%d")
+            if ctx.cal_rendered_date ~= today_str then
+                self:showYearCalendar(ctx)
+            end
+        end
+    end
+end
+
+return App
