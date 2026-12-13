@@ -118,7 +118,7 @@ let CFG = {
 let lastLuaText = "";
 let syncTag = "預設";
 let simMarketForce = false;
-let manualStockLock = false; // 手動點擊看盤時鎖定，避免非開盤時段被 1 秒踢回年曆
+let manualStockLock = false;
 let lastMarketState = null;
 let currentView = "auto";
 let selectedMonth = null;
@@ -156,7 +156,8 @@ async function syncFromAppLua(forceRender = false) {
     const idle = lua.match(/IDLE_RETURN_SECONDS\s*=\s*(\d+)/);
     if (idle) CFG.idleLimitSec = parseInt(idle[1], 10);
 
-    const stockBlock = lua.match(/TARGET_STOCKS\s*=\s*\{([\s\S]*?)\}/);
+    // 修復：精準匹配 TARGET_STOCKS = { ... } 整段（包含多行子大括號），避免只抓到第一檔
+    const stockBlock = lua.match(/TARGET_STOCKS\s*=\s*\{([\s\S]*?)\n\}/);
     if (stockBlock) {
       const items = [...stockBlock[1].matchAll(/code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/g)];
       if (items.length > 0) {
@@ -417,7 +418,6 @@ function render() {
   render();
   setInterval(() => {
     const inMkt = isMarketHours();
-    // 僅在「開盤 → 收盤」狀態剛轉換的瞬間才自動退回年曆，不干擾手動點擊看盤
     if (lastMarketState === true && inMkt === false) {
       lastMarketState = false;
       goYear();
