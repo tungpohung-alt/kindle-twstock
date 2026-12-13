@@ -22,6 +22,7 @@ local App = {}
 local OPEN_HOUR, OPEN_MIN   = 9, 0
 local CLOSE_HOUR, CLOSE_MIN = 13, 30
 local WEEKDAYS_ONLY         = true
+local IDLE_RETURN_SECONDS   = 120 -- 開盤期間查看年/月曆閒置 2 分鐘自動回看盤
 
 local TARGET_STOCKS = {
     { code = "^TWII",   name = "加權指數" },
@@ -51,6 +52,27 @@ function App:isMarketHours()
     local open_mins  = OPEN_HOUR * 60 + OPEN_MIN
     local close_mins = CLOSE_HOUR * 60 + CLOSE_MIN
     return cur_mins >= open_mins and cur_mins < close_mins
+end
+
+function App:clearIdleTimer(ctx)
+    if ctx.idle_task then
+        UIManager:unschedule(ctx.idle_task)
+        ctx.idle_task = nil
+    end
+end
+
+function App:resetIdleTimer(ctx)
+    self:clearIdleTimer(ctx)
+    if self:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+        ctx.idle_task = function()
+            ctx.idle_task = nil
+            if self:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+                ctx.manual_override = false
+                self:showDashboard(ctx)
+            end
+        end
+        UIManager:scheduleIn(IDLE_RETURN_SECONDS, ctx.idle_task)
+    end
 end
 
 function App:fetchQuoteWithChart(symbol)
@@ -100,7 +122,6 @@ function App:fetchQuoteWithChart(symbol)
     }
 end
 
--- 原生電子紙分時走勢折線圖元件（含昨收平盤虛線）
 function App:buildChartWidget(points, prev_close, chart_w, chart_h)
     local min_v, max_v = prev_close, prev_close
     for _, v in ipairs(points) do
@@ -131,7 +152,6 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
             return math.floor(oy + h - ((val - min_v) / span) * h)
         end
 
-        -- 繪製昨收平盤虛線
         local prev_y = valToY(prev_close)
         local dash = Screen:scaleBySize(8)
         local gap = Screen:scaleBySize(6)
@@ -142,7 +162,6 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
             dx = dx + dash + gap
         end
 
-        -- 繪製當日分時走勢粗折線
         local n = #points
         if n >= 2 then
             local step_x = w / math.max(1, n - 1)
@@ -225,6 +244,7 @@ function App:buildStockCard(item, quote, card_w, card_h)
 end
 
 function App:closeView(ctx, is_manual)
+    self:clearIdleTimer(ctx)
     if is_manual then
         ctx.manual_override = true
     end
@@ -242,6 +262,7 @@ end
 function App:showDashboard(ctx)
     self:closeView(ctx, false)
     ctx.current_mode = "stock"
+    ctx.manual_override = false
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -257,7 +278,7 @@ function App:showDashboard(ctx)
     end
 
     local footer = TextWidget:new{
-        text = string.format("更新 %s | 虛線為昨收平盤 | 輕點螢幕退出", os.date("%H:%M:%S")),
+        text = string.format("更新 %s | 虛線為昨收平盤 | 輕點螢幕切至年曆", os.date("%H:%M:%S")),
         face = Font:getFace("cfont", 16),
     }
     table.insert(main_group, footer)
@@ -275,15 +296,17 @@ function App:showDashboard(ctx)
         },
     }
     view.ges_events = {
-        TapClose = {
+        TapToCalendar = {
             GestureRange:new{
                 ges = "tap",
                 range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
             },
         },
     }
-    view.onTapClose = function()
-        self:closeView(ctx, true)
+    -- 看盤時不管點哪裡，直接跳到年曆（盤中 2 分鐘無操作會自動回看盤）
+    view.onTapToCalendar = function()
+        ctx.manual_override = true
+        self:showYearCalendar(ctx)
         return true
     end
 
@@ -298,7 +321,6 @@ function App:showDashboard(ctx)
     UIManager:scheduleIn(300, ctx.refresh_task)
 end
 
--- 極限滿版無邊框 12 個月年曆（點擊任一月份進入單月大月曆）
 function App:showYearCalendar(ctx)
     self:closeView(ctx, false)
     ctx.current_mode = "year_cal"
@@ -306,6 +328,7 @@ function App:showYearCalendar(ctx)
 
     local now = os.date("*t")
     local year, cur_month, today = now.year, now.month, now.day
+    local in_market = self:isMarketHours()
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -324,10 +347,10 @@ function App:showYearCalendar(ctx)
 
     local main_group = VerticalGroup:new{ align = "center" }
 
-    -- 頂部極簡年份與今日提示列
+    local hint = in_market and "盤中閒置2分自動回看盤" or "點月份放大 / 點頂列退出"
     local top_bar = TextWidget:new{
-        text = string.format("%d   今日 %02d/%02d  (點月份放大)", year, cur_month, today),
-        face = Font:getFace("cfont", 24),
+        text = string.format("%d  今日 %02d/%02d (%s)", year, cur_month, today, hint),
+        face = Font:getFace("cfont", 22),
     }
     table.insert(main_group, top_bar)
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(4) })
@@ -442,15 +465,15 @@ function App:showYearCalendar(ctx)
                 end
             end
         end
-        self:closeView(ctx, true)
+        self:resetIdleTimer(ctx)
         return true
     end
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
+    self:resetIdleTimer(ctx)
 end
 
--- 單月超大字體月曆（輕點退回年曆）
 function App:showMonthCalendar(ctx, year, month)
     self:closeView(ctx, false)
     ctx.current_mode = "month_cal"
@@ -458,6 +481,7 @@ function App:showMonthCalendar(ctx, year, month)
     local now = os.date("*t")
     local is_cur_ym = (now.year == year and now.month == month)
     local today = now.day
+    local in_market = self:isMarketHours()
 
     local first_wday = os.date("*t", os.time{ year = year, month = month, day = 1 }).wday
     local ny = (month == 12) and (year + 1) or year
@@ -471,9 +495,10 @@ function App:showMonthCalendar(ctx, year, month)
     local cell_h = math.floor((screen_h - Screen:scaleBySize(150)) / 6)
 
     local main_group = VerticalGroup:new{ align = "center" }
+    local hint = in_market and "輕點回年曆 / 閒置2分回看盤" or "輕點返回年曆"
     local title = TextWidget:new{
-        text = string.format("%d 年 %02d 月  (輕點返回年曆)", year, month),
-        face = Font:getFace("cfont", 30),
+        text = string.format("%d 年 %02d 月 (%s)", year, month, hint),
+        face = Font:getFace("cfont", 26),
     }
     table.insert(main_group, title)
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(10) })
@@ -548,19 +573,19 @@ function App:showMonthCalendar(ctx, year, month)
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
+    self:resetIdleTimer(ctx)
 end
 
--- 由 main.lua 排程器每秒/每分鐘呼叫
 function App:onTick(ctx)
-    if ctx.manual_override then
-        return
-    end
-    local target_mode = self:isMarketHours() and "stock" or "year_cal"
-    if target_mode == "stock" then
-        if ctx.current_mode ~= "stock" then
+    local in_market = self:isMarketHours()
+    if in_market then
+        -- 開盤期間：只要不在看盤、年曆或月曆（例如被退出至書庫），自動切回看盤
+        if not ctx.manual_override and ctx.current_mode ~= "stock" then
             self:showDashboard(ctx)
         end
     else
+        -- 非開盤期間：自動切回年曆並清除手動覆蓋
+        ctx.manual_override = false
         if ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
             self:showYearCalendar(ctx)
         elseif ctx.current_mode == "year_cal" then
