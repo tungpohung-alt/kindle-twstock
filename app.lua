@@ -42,9 +42,10 @@ local TARGET_STOCKS = {
 local WEATHER_LAT        = 22.6468
 local WEATHER_LON        = 120.3323
 local KEEP_AWAKE_FOREVER = true
-local PREFS_PATH         = "/mnt/us/koreader/plugins/twstock.koplugin/user_prefs.json"
+local PLUGIN_DIR         = "/mnt/us/koreader/plugins/twstock.koplugin/"
+local PREFS_PATH         = PLUGIN_DIR .. "user_prefs.json"
 
--- 預設實機設定（可於頂部中央隱藏選單調整並永久保存）
+-- 預設實機設定（點頂部中央「日期時間｜天氣」或長按頂部開啟調整，永久保存不受熱更新覆蓋）
 local DEFAULT_PREFS = {
     style_mode          = "high_contrast", -- "high_contrast" | "pure_black" | "classic"
     cal_font_size       = 19,              -- 17 ~ 21
@@ -55,7 +56,65 @@ local DEFAULT_PREFS = {
     fl_touch_level      = 10,              -- 4, 8, 10, 14, 18
 }
 
--- 灰階安全定義（相容各版本 KOReader Blitbuffer）
+-- 內建離線備援：2026 & 2027 台灣國定假日（連網時會自動抓取官方同步 JSON 並快取）
+local BUILTIN_TW_HOLIDAYS = {
+    [2026] = {
+        holidays = {
+            ["2026-01-01"] = "元旦",
+            ["2026-02-15"] = "小年夜",
+            ["2026-02-16"] = "除夕",
+            ["2026-02-17"] = "春節",
+            ["2026-02-18"] = "春節",
+            ["2026-02-19"] = "春節",
+            ["2026-02-20"] = "補假",
+            ["2026-02-27"] = "228補假",
+            ["2026-02-28"] = "228",
+            ["2026-04-03"] = "補假",
+            ["2026-04-04"] = "兒童節",
+            ["2026-04-05"] = "清明節",
+            ["2026-04-06"] = "補假",
+            ["2026-05-01"] = "勞動節",
+            ["2026-06-19"] = "端午節",
+            ["2026-09-25"] = "中秋節",
+            ["2026-09-28"] = "教師節",
+            ["2026-10-09"] = "國慶補假",
+            ["2026-10-10"] = "國慶日",
+            ["2026-10-25"] = "光復節",
+            ["2026-10-26"] = "光復補假",
+            ["2026-12-25"] = "行憲紀念",
+        },
+        workdays = {},
+    },
+    [2027] = {
+        holidays = {
+            ["2027-01-01"] = "元旦",
+            ["2027-02-04"] = "小年夜",
+            ["2027-02-05"] = "除夕",
+            ["2027-02-06"] = "春節",
+            ["2027-02-07"] = "春節",
+            ["2027-02-08"] = "春節",
+            ["2027-02-09"] = "補假",
+            ["2027-02-10"] = "補假",
+            ["2027-02-28"] = "228",
+            ["2027-03-01"] = "228補假",
+            ["2027-04-02"] = "補假",
+            ["2027-04-04"] = "兒童節",
+            ["2027-04-05"] = "清明節",
+            ["2027-04-30"] = "勞動補假",
+            ["2027-05-01"] = "勞動節",
+            ["2027-06-09"] = "端午節",
+            ["2027-09-15"] = "中秋節",
+            ["2027-09-28"] = "教師節",
+            ["2027-10-10"] = "國慶日",
+            ["2027-10-11"] = "國慶補假",
+            ["2027-10-25"] = "光復節",
+            ["2027-12-24"] = "行憲補假",
+            ["2027-12-25"] = "行憲紀念",
+        },
+        workdays = {},
+    },
+}
+
 local COLOR_BG_WKND  = Blitbuffer.COLOR_GRAY_E or Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_WHITE
 local COLOR_FILL_UP  = Blitbuffer.COLOR_GRAY_D or Blitbuffer.COLOR_LIGHT_GRAY or Blitbuffer.COLOR_GRAY
 local COLOR_FILL_DN  = Blitbuffer.COLOR_GRAY_9 or Blitbuffer.COLOR_GRAY
@@ -69,11 +128,11 @@ local STYLE_LABELS = {
     pure_black    = "純黑框線(零灰字)",
     classic       = "原始灰字",
 }
-local FONT_SIZE_OPTIONS     = { 17, 18, 19, 20, 21 }
-local STOCK_MIN_OPTIONS     = { 1, 3, 5, 10, 15 }
-local WEATHER_MIN_OPTIONS   = { 15, 30, 60, 120 }
-local FL_SEC_OPTIONS        = { 0, 15, 30, 60 }
-local FL_LEVEL_OPTIONS      = { 4, 8, 10, 14, 18 }
+local FONT_SIZE_OPTIONS   = { 17, 18, 19, 20, 21 }
+local STOCK_MIN_OPTIONS   = { 1, 3, 5, 10, 15 }
+local WEATHER_MIN_OPTIONS = { 15, 30, 60, 120 }
+local FL_SEC_OPTIONS      = { 0, 15, 30, 60 }
+local FL_LEVEL_OPTIONS    = { 4, 8, 10, 14, 18 }
 
 local function cycleOption(list, current)
     for i, v in ipairs(list) do
@@ -82,6 +141,32 @@ local function cycleOption(list, current)
         end
     end
     return list[1]
+end
+
+local function shortenHolidayName(desc)
+    if not desc or desc == "" then return "假" end
+    if desc:find("開國") or desc:find("元旦") then return "元旦" end
+    if desc:find("小年夜") then return "小年夜" end
+    if desc:find("除夕") then return "除夕" end
+    if desc:find("春節") then return "春節" end
+    if desc:find("和平") or desc:find("228") then return "228" end
+    if desc:find("兒童") then return "兒童" end
+    if desc:find("清明") or desc:find("掃墓") then return "清明" end
+    if desc:find("勞動") then return "勞動" end
+    if desc:find("端午") then return "端午" end
+    if desc:find("中秋") then return "中秋" end
+    if desc:find("教師") or desc:find("孔子") then return "教師" end
+    if desc:find("國慶") then return "國慶" end
+    if desc:find("光復") then return "光復" end
+    if desc:find("行憲") then return "行憲" end
+    if desc:find("補假") or desc:find("調整放假") then return "補假" end
+    -- UTF-8 安全擷取前 3 個字
+    local chars = {}
+    for ch in desc:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        table.insert(chars, ch)
+        if #chars >= 3 then break end
+    end
+    return table.concat(chars)
 end
 
 function App:loadPrefs(ctx)
@@ -154,6 +239,111 @@ function App:httpGet(url, no_cache_buster)
     return nil
 end
 
+-- 載入指定年份的台灣國定假日（優先本機快取 -> 連網同步 ruyut/TaiwanCalendar -> 離線內建備援）
+function App:getYearHolidayTable(ctx, year, force_fetch)
+    ctx.holidays_by_year = ctx.holidays_by_year or {}
+    if not force_fetch and ctx.holidays_by_year[year] then
+        return ctx.holidays_by_year[year]
+    end
+
+    local cache_path = PLUGIN_DIR .. string.format("holidays_%d.json", year)
+    if not force_fetch then
+        local f = io.open(cache_path, "r")
+        if f then
+            local content = f:read("*a")
+            f:close()
+            if content and content ~= "" then
+                local ok, decoded = pcall(json.decode, content)
+                if ok and type(decoded) == "table" and type(decoded.holidays) == "table" then
+                    decoded.workdays = decoded.workdays or {}
+                    ctx.holidays_by_year[year] = decoded
+                    return decoded
+                end
+            end
+        end
+    end
+
+    -- 嘗試連網抓取該年官方台灣行事曆 JSON
+    ctx.holiday_fetch_tried = ctx.holiday_fetch_tried or {}
+    local now_ts = os.time()
+    local last_try = ctx.holiday_fetch_tried[year] or 0
+    if self:hasWifi() and (force_fetch or (now_ts - last_try) > 21600) then
+        ctx.holiday_fetch_tried[year] = now_ts
+        local url = string.format("https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/%d.json", year)
+        local body = self:httpGet(url, true)
+        if body and body ~= "" then
+            local ok, list = pcall(json.decode, body)
+            if ok and type(list) == "table" and #list > 300 then
+                local tbl = { holidays = {}, workdays = {} }
+                for _, item in ipairs(list) do
+                    local ds = item.date
+                    if type(ds) == "string" and #ds == 8 then
+                        local key = string.format("%s-%s-%s", ds:sub(1, 4), ds:sub(5, 6), ds:sub(7, 8))
+                        local is_wknd = (item.week == "六" or item.week == "日")
+                        local desc = (type(item.description) == "string") and item.description or ""
+                        if item.isHoliday then
+                            if (not is_wknd) or desc ~= "" then
+                                tbl.holidays[key] = shortenHolidayName(desc)
+                            end
+                        elseif is_wknd then
+                            tbl.workdays[key] = true
+                        end
+                    end
+                end
+                local enc_ok, encoded = pcall(json.encode, tbl)
+                if enc_ok and encoded then
+                    local wf = io.open(cache_path, "w")
+                    if wf then
+                        wf:write(encoded)
+                        wf:close()
+                    end
+                end
+                ctx.holidays_by_year[year] = tbl
+                return tbl
+            end
+        end
+    end
+
+    -- 離線或尚無遠端資料時使用內建 2026/2027 台灣假日表
+    local fallback = BUILTIN_TW_HOLIDAYS[year] or { holidays = {}, workdays = {} }
+    ctx.holidays_by_year[year] = fallback
+    return fallback
+end
+
+function App:getDayHolidayInfo(ctx, year, month, day, is_weekend)
+    local tbl = self:getYearHolidayTable(ctx, year, false)
+    local key = string.format("%04d-%02d-%02d", year, month, day)
+    local h_name = tbl.holidays and tbl.holidays[key] or nil
+    local is_makeup = tbl.workdays and tbl.workdays[key] == true or false
+    local is_rest = false
+    if h_name then
+        is_rest = true
+    elseif is_weekend and not is_makeup then
+        is_rest = true
+    end
+    return is_rest, h_name, is_makeup
+end
+
+function App:buildMonthHolidaySummary(ctx, year, month, dim)
+    local tbl = self:getYearHolidayTable(ctx, year, false)
+    if not tbl or not tbl.holidays then return "" end
+    local items = {}
+    local seen_label = nil
+    for d = 1, dim do
+        local key = string.format("%04d-%02d-%02d", year, month, d)
+        local name = tbl.holidays[key]
+        if name then
+            local short = shortenHolidayName(name)
+            if short ~= seen_label then
+                table.insert(items, string.format("%d%s", d, short))
+                seen_label = short
+            end
+        end
+    end
+    if #items == 0 then return "" end
+    return "  [" .. table.concat(items, " ") .. "]"
+end
+
 function App:formatTime12(now)
     local h = now.hour
     local ampm = (h >= 12) and "PM" or "AM"
@@ -214,7 +404,6 @@ function App:getWeatherText(ctx, force_fetch)
         end
     end
 
-    -- 抓取失敗（如連上內網但無法上網）
     local fallback = (ctx.weather_cache and ctx.weather_cache.text) or "離線"
     ctx.weather_cache = { text = fallback, fetched_at = now_ts - cache_sec + 180 }
     return fallback
@@ -303,10 +492,17 @@ function App:shiftMonth(year, month, delta)
     return y, m
 end
 
-function App:isMarketHours()
+-- 開盤時段判斷：週末與台灣平日國定假日皆視為休市（維持顯示年曆）
+function App:isMarketHours(ctx)
     local now = os.date("*t")
     if WEEKDAYS_ONLY and (now.wday == 1 or now.wday == 7) then
         return false
+    end
+    if ctx then
+        local _, h_name = self:getDayHolidayInfo(ctx, now.year, now.month, now.day, false)
+        if h_name then
+            return false
+        end
     end
     local cur_mins   = now.hour * 60 + now.min
     local open_mins  = OPEN_HOUR * 60 + OPEN_MIN
@@ -338,6 +534,7 @@ function App:clearFrontlightTimer(ctx)
     end
 end
 
+-- 強制硬體同步熄滅背光（避免 KOReader 快取不同步導致關不掉）
 function App:turnOffFrontlightNow(ctx)
     local prefs = self:loadPrefs(ctx)
     if (prefs.fl_auto_off_sec or 0) <= 0 then return end
@@ -345,15 +542,25 @@ function App:turnOffFrontlightNow(ctx)
         if Device:hasFrontlight() then
             local powerd = Device:getPowerDevice()
             if powerd then
-                powerd:turnOffFrontlight()
+                if powerd.setIntensity then
+                    powerd:setIntensity(0)
+                end
+                if powerd.turnOffFrontlight then
+                    powerd:turnOffFrontlight()
+                end
+                if powerd.frontlightIntensityHW and powerd:frontlightIntensityHW() > 0 then
+                    os.execute("lipc-set-prop -i com.lab126.powerd flIntensity 0 >/dev/null 2>&1")
+                end
             end
         end
     end)
 end
 
+-- 觸碰喚醒背光並重計自動熄滅倒數
 function App:wakeFrontlight(ctx)
     local prefs = self:loadPrefs(ctx)
     local sec = prefs.fl_auto_off_sec or 0
+    local lvl = prefs.fl_touch_level or 10
     if sec <= 0 then return end
 
     self:clearFrontlightTimer(ctx)
@@ -362,11 +569,11 @@ function App:wakeFrontlight(ctx)
         if Device:hasFrontlight() then
             local powerd = Device:getPowerDevice()
             if powerd then
-                if powerd:isFrontlightOff() then
+                if powerd.turnOnFrontlight then
                     powerd:turnOnFrontlight()
                 end
-                if powerd:frontlightIntensity() <= 0 then
-                    powerd:setIntensity(prefs.fl_touch_level or 10)
+                if powerd.setIntensity then
+                    powerd:setIntensity(lvl)
                 end
             end
         end
@@ -376,6 +583,20 @@ function App:wakeFrontlight(ctx)
         app:turnOffFrontlightNow(ctx)
     end
     UIManager:scheduleIn(sec, ctx.fl_off_task)
+end
+
+function App:restoreFrontlightOnExit(ctx)
+    local prefs = self:loadPrefs(ctx)
+    local lvl = prefs.fl_touch_level or 10
+    pcall(function()
+        if Device:hasFrontlight() then
+            local powerd = Device:getPowerDevice()
+            if powerd and powerd.setIntensity then
+                if powerd.turnOnFrontlight then powerd:turnOnFrontlight() end
+                powerd:setIntensity(lvl)
+            end
+        end
+    end)
 end
 
 function App:ensureFrontlightOffIfIdle(ctx)
@@ -395,12 +616,11 @@ end
 function App:resetIdleTimer(ctx)
     self:clearIdleTimer(ctx)
     local app = self
-    -- 無網路或網路失效時不啟動自動切回看盤倒數
     if not app:hasWifi() or ctx.net_failed then return end
-    if app:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+    if app:isMarketHours(ctx) and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
         ctx.idle_task = function()
             ctx.idle_task = nil
-            if app:hasWifi() and not ctx.net_failed and app:isMarketHours()
+            if app:hasWifi() and not ctx.net_failed and app:isMarketHours(ctx)
                 and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
                 ctx.manual_override = false
                 app:showDashboard(ctx, false, "full", true, false)
@@ -428,136 +648,154 @@ function App:redrawCurrentView(ctx, refresh_type, force_fetch_stock)
     end
 end
 
--- 隱藏式實機設定面板（點擊頂部中央時間/天氣區開啟，平常畫面完全看不出來）
+-- 隱藏式實機設定面板（點擊或長按頂部中央「日期時間｜天氣」開啟）
 function App:showSettingsDialog(ctx)
     local app = self
     app:wakeFrontlight(ctx)
     app:closeSettingsDialog(ctx)
 
-    local prefs = app:loadPrefs(ctx)
-    local style_txt = STYLE_LABELS[prefs.style_mode] or STYLE_LABELS.high_contrast
-    local bold_txt = prefs.cal_bold and "粗體 (清晰)" or "標準"
-    local fl_txt = (prefs.fl_auto_off_sec > 0) and (prefs.fl_auto_off_sec .. " 秒自動關") or "關閉 (手動)"
+    local ok, err = pcall(function()
+        local prefs = app:loadPrefs(ctx)
+        local style_txt = STYLE_LABELS[prefs.style_mode] or STYLE_LABELS.high_contrast
+        local bold_txt = prefs.cal_bold and "粗體(清晰)" or "標準"
+        local fl_txt = (prefs.fl_auto_off_sec > 0) and (prefs.fl_auto_off_sec .. "秒自動關") or "關閉(手動)"
 
-    local function updateAndReopen(mutator)
-        mutator()
-        app:savePrefs(ctx)
-        app:closeSettingsDialog(ctx)
-        app:redrawCurrentView(ctx, "ui", false)
-        app:showSettingsDialog(ctx)
-    end
+        local function updateAndReopen(mutator)
+            mutator()
+            app:savePrefs(ctx)
+            app:closeSettingsDialog(ctx)
+            app:redrawCurrentView(ctx, "ui", false)
+            app:showSettingsDialog(ctx)
+        end
 
-    local dialog = ButtonDialog:new{
-        title = "看板隱藏設定 (點頂部中央開啟 / 自動保存)",
-        title_align = "center",
-        buttons = {
-            {
+        local dialog = ButtonDialog:new{
+            title = "看板隱藏設定 (自動保存)",
+            title_align = "center",
+            tap_close_callback = function()
+                ctx.settings_dialog = nil
+            end,
+            buttons = {
                 {
-                    text = "日期對比風格：" .. style_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.style_mode = cycleOption(STYLE_OPTIONS, prefs.style_mode)
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "年曆字級：" .. tostring(prefs.cal_font_size),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.cal_font_size = cycleOption(FONT_SIZE_OPTIONS, prefs.cal_font_size)
-                        end)
-                    end,
+                    {
+                        text = "日期對比風格：" .. style_txt,
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.style_mode = cycleOption(STYLE_OPTIONS, prefs.style_mode)
+                            end)
+                        end,
+                    },
                 },
                 {
-                    text = "字體粗細：" .. bold_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.cal_bold = not prefs.cal_bold
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "股市更新：" .. tostring(prefs.stock_refresh_min) .. " 分",
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.stock_refresh_min = cycleOption(STOCK_MIN_OPTIONS, prefs.stock_refresh_min)
-                        end)
-                    end,
-                },
-                {
-                    text = "天氣更新：" .. tostring(prefs.weather_refresh_min) .. " 分",
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.weather_refresh_min = cycleOption(WEATHER_MIN_OPTIONS, prefs.weather_refresh_min)
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "背光熄滅：" .. fl_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.fl_auto_off_sec = cycleOption(FL_SEC_OPTIONS, prefs.fl_auto_off_sec)
-                            if prefs.fl_auto_off_sec == 0 then
-                                app:clearFrontlightTimer(ctx)
-                            end
-                        end)
-                    end,
+                    {
+                        text = "年曆字級：" .. tostring(prefs.cal_font_size),
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.cal_font_size = cycleOption(FONT_SIZE_OPTIONS, prefs.cal_font_size)
+                            end)
+                        end,
+                    },
+                    {
+                        text = "字體粗細：" .. bold_txt,
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.cal_bold = not prefs.cal_bold
+                            end)
+                        end,
+                    },
                 },
                 {
-                    text = "觸碰亮度：" .. tostring(prefs.fl_touch_level),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.fl_touch_level = cycleOption(FL_LEVEL_OPTIONS, prefs.fl_touch_level)
-                            pcall(function()
-                                if Device:hasFrontlight() then
-                                    local powerd = Device:getPowerDevice()
-                                    if powerd then powerd:setIntensity(prefs.fl_touch_level) end
+                    {
+                        text = "股市更新：" .. tostring(prefs.stock_refresh_min) .. "分",
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.stock_refresh_min = cycleOption(STOCK_MIN_OPTIONS, prefs.stock_refresh_min)
+                            end)
+                        end,
+                    },
+                    {
+                        text = "天氣更新：" .. tostring(prefs.weather_refresh_min) .. "分",
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.weather_refresh_min = cycleOption(WEATHER_MIN_OPTIONS, prefs.weather_refresh_min)
+                            end)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = "背光熄滅：" .. fl_txt,
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.fl_auto_off_sec = cycleOption(FL_SEC_OPTIONS, prefs.fl_auto_off_sec)
+                                if prefs.fl_auto_off_sec == 0 then
+                                    app:clearFrontlightTimer(ctx)
                                 end
                             end)
-                        end)
-                    end,
+                        end,
+                    },
+                    {
+                        text = "觸碰亮度：" .. tostring(prefs.fl_touch_level),
+                        callback = function()
+                            updateAndReopen(function()
+                                prefs.fl_touch_level = cycleOption(FL_LEVEL_OPTIONS, prefs.fl_touch_level)
+                                pcall(function()
+                                    if Device:hasFrontlight() then
+                                        local powerd = Device:getPowerDevice()
+                                        if powerd and powerd.setIntensity then
+                                            powerd:setIntensity(prefs.fl_touch_level)
+                                        end
+                                    end
+                                end)
+                            end)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = "刷新天氣與假日",
+                        callback = function()
+                            app:closeSettingsDialog(ctx)
+                            local cur_y = os.date("*t").year
+                            app:getWeatherText(ctx, true)
+                            app:getYearHolidayTable(ctx, cur_y, true)
+                            app:getYearHolidayTable(ctx, cur_y + 1, true)
+                            app:redrawCurrentView(ctx, "full", false)
+                        end,
+                    },
+                    {
+                        text = "恢復預設值",
+                        callback = function()
+                            updateAndReopen(function()
+                                for k, v in pairs(DEFAULT_PREFS) do
+                                    prefs[k] = v
+                                end
+                            end)
+                        end,
+                    },
+                },
+                {
+                    {
+                        text = "完成並套用",
+                        callback = function()
+                            app:closeSettingsDialog(ctx)
+                            app:redrawCurrentView(ctx, "full", false)
+                        end,
+                    },
                 },
             },
-            {
-                {
-                    text = "立即刷新天氣",
-                    callback = function()
-                        app:closeSettingsDialog(ctx)
-                        app:getWeatherText(ctx, true)
-                        app:redrawCurrentView(ctx, "full", false)
-                    end,
-                },
-                {
-                    text = "恢復預設值",
-                    callback = function()
-                        updateAndReopen(function()
-                            for k, v in pairs(DEFAULT_PREFS) do
-                                prefs[k] = v
-                            end
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "完成並套用",
-                    callback = function()
-                        app:closeSettingsDialog(ctx)
-                        app:redrawCurrentView(ctx, "full", false)
-                    end,
-                },
-            },
-        },
-    }
+        }
 
-    ctx.settings_dialog = dialog
-    UIManager:show(dialog)
+        ctx.settings_dialog = dialog
+        UIManager:show(dialog)
+    end)
+
+    if not ok then
+        ctx.settings_dialog = nil
+        UIManager:show(InfoMessage:new{
+            text = "開啟設定失敗: " .. tostring(err),
+            timeout = 4,
+        })
+    end
 end
 
 -- 回傳 quote, is_live_ok
@@ -660,7 +898,6 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
         local prev_y = valToY(prev_close)
         local n = #points
 
-        -- 1. 先繪製平盤上下雙區對比填色（漲區平滑淺灰 / 跌區直紋影線）
         if n >= 2 then
             local step_x = w / math.max(1, n - 1)
             for i = 1, n - 1 do
@@ -690,7 +927,6 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
             end
         end
 
-        -- 2. 繪製昨收平盤基準虛線＋左右端點純黑刻度（壓在填色之上）
         local dash = Screen:scaleBySize(8)
         local gap = Screen:scaleBySize(5)
         local line_h = Screen:scaleBySize(2)
@@ -705,7 +941,6 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h)
         bb:paintRect(ox - tick_w, prev_y - 1, tick_w, tick_h, Blitbuffer.COLOR_BLACK)
         bb:paintRect(ox + w, prev_y - 1, tick_w, tick_h, Blitbuffer.COLOR_BLACK)
 
-        -- 3. 繪製 4px 純黑主走勢線與終點現價黑點
         if n >= 2 then
             local step_x = w / math.max(1, n - 1)
             local thick = Screen:scaleBySize(4)
@@ -820,6 +1055,7 @@ function App:closeView(ctx, is_manual, keep_timers)
     if is_manual then
         ctx.manual_override = true
         self:clearFrontlightTimer(ctx)
+        self:restoreFrontlightOnExit(ctx)
         self:setKeepAwake(ctx, false)
     end
     if ctx.screen_widget then
@@ -834,7 +1070,6 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     local prefs = app:loadPrefs(ctx)
     local do_fetch = (force_fetch ~= false)
 
-    -- 1. 斷網保護：只要沒有 Wi-Fi，強制退回並保持在年曆畫面
     if not app:hasWifi() then
         ctx.net_failed = true
         ctx.net_retry_after = os.time() + 180
@@ -847,7 +1082,6 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         return false
     end
 
-    -- 2. 先抓取報價再切換畫面；若全部失敗（連上內網但無外網）一樣強制留在年曆
     local quotes = {}
     local any_live_ok = false
     for i, item in ipairs(TARGET_STOCKS) do
@@ -876,7 +1110,6 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
 
     ctx.net_failed = false
 
-    -- 3. 確認有即時資料後才繪製看盤畫面
     app:closeView(ctx, false, is_clock_tick)
     app:setKeepAwake(ctx, true)
     ctx.current_mode = "stock"
@@ -889,7 +1122,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local header_h = Screen:scaleBySize(46)
+    local header_h = Screen:scaleBySize(50)
     local btn_w = Screen:scaleBySize(86)
     local grid_w = screen_w - pad_x * 2
     local card_w = grid_w
@@ -927,6 +1160,12 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
                     range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
                 },
             },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = pad_y + header_h + Screen:scaleBySize(30) },
+                },
+            },
             PanToCalendar = {
                 GestureRange:new{
                     ges = "pan_release",
@@ -946,14 +1185,18 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         background = Blitbuffer.COLOR_WHITE,
         main_group,
     }
+    view.onHoldTopSettings = function()
+        app:showSettingsDialog(ctx)
+        return true
+    end
     view.onTapToCalendar = function(_, arg, ges)
         app:wakeFrontlight(ctx)
         local ev = ges or arg
-        local pos = ev and ev.pos
+        local pos = ev and (ev.pos or ev.start_pos)
         if pos and pos.x and pos.y then
-            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
-                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
-                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(22)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
                 if pos.x >= right_lim then
                     app:closeView(ctx, true, false)
                     return true
@@ -985,8 +1228,8 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     return true
 end
 
--- 共用日期格建構器（支援三種高對比電子紙風格與自訂字級粗細）
-function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_wknd)
+-- 共用日期格建構器（整合台灣國定假日、補班日與高對比風格）
+function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_rest_day, is_national_holiday)
     local style = prefs.style_mode or "high_contrast"
     local bg = Blitbuffer.COLOR_WHITE
     local fg = Blitbuffer.COLOR_BLACK
@@ -996,18 +1239,26 @@ function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_
     if is_today then
         bg = Blitbuffer.COLOR_BLACK
         fg = Blitbuffer.COLOR_WHITE
-    elseif valid and is_wknd then
+    elseif valid and is_rest_day then
         if style == "high_contrast" then
             bg = COLOR_BG_WKND
             fg = Blitbuffer.COLOR_BLACK
+            if is_national_holiday then
+                border = 1
+                b_color = Blitbuffer.COLOR_BLACK
+            end
         elseif style == "pure_black" then
             bg = Blitbuffer.COLOR_WHITE
             fg = Blitbuffer.COLOR_BLACK
-            border = 1
-            b_color = COLOR_BASELINE
+            border = is_national_holiday and 2 or 1
+            b_color = is_national_holiday and Blitbuffer.COLOR_BLACK or COLOR_BASELINE
         else
             bg = Blitbuffer.COLOR_WHITE
             fg = Blitbuffer.COLOR_GRAY
+            if is_national_holiday then
+                border = 1
+                b_color = Blitbuffer.COLOR_GRAY
+            end
         end
     end
 
@@ -1049,7 +1300,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local header_h = Screen:scaleBySize(46)
+    local header_h = Screen:scaleBySize(50)
     local btn_w = Screen:scaleBySize(86)
 
     local grid_w = screen_w - pad_x * 2
@@ -1102,9 +1353,13 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                 local valid = (d_num >= 1 and d_num <= dim)
                 local is_today = (is_cur_m and valid and d_num == today)
                 local is_wknd = ((slot % 7 == 1) or (slot % 7 == 0))
+                local is_rest, h_name = false, nil
+                if valid then
+                    is_rest, h_name = app:getDayHolidayInfo(ctx, year, m, d_num, is_wknd)
+                end
 
                 local cell = app:buildDayCell(
-                    prefs, day_cell_w, day_cell_h, tostring(d_num), date_font, valid, is_today, is_wknd
+                    prefs, day_cell_w, day_cell_h, tostring(d_num), date_font, valid, is_today, is_rest, (h_name ~= nil)
                 )
                 table.insert(d_row, cell)
                 if slot % 7 == 0 then
@@ -1145,6 +1400,12 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                     range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
                 },
             },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = pad_y + header_h + Screen:scaleBySize(30) },
+                },
+            },
             PanYear = {
                 GestureRange:new{
                     ges = "pan_release",
@@ -1165,14 +1426,18 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         main_group,
     }
 
+    view.onHoldTopSettings = function()
+        app:showSettingsDialog(ctx)
+        return true
+    end
     view.onTapYear = function(_, arg, ges)
         app:wakeFrontlight(ctx)
         local ev = ges or arg
-        local pos = ev and ev.pos
+        local pos = ev and (ev.pos or ev.start_pos)
         if pos and pos.x and pos.y then
-            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
-                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
-                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(22)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
                 if pos.x <= left_lim then
                     app:showDashboard(ctx, true, "full", true, false)
                     return true
@@ -1204,7 +1469,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     end
 end
 
--- 上中下三個月垂直堆疊視圖（套用實機高對比與字級設定，支援跨年）
+-- 上中下三個月垂直堆疊視圖（標題列自動顯示當月台灣國定假日摘要，支援跨年）
 function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, is_clock_tick)
     local app = self
     local prefs = app:loadPrefs(ctx)
@@ -1220,7 +1485,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local header_h = Screen:scaleBySize(46)
+    local header_h = Screen:scaleBySize(50)
     local btn_w = Screen:scaleBySize(86)
     local grid_w = screen_w - pad_x * 2
 
@@ -1253,6 +1518,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         local cell_h = math.floor((inner_h - m_title_h - wk_h) / 6)
 
         local m_box = VerticalGroup:new{ align = "left" }
+        local h_summary = app:buildMonthHolidaySummary(ctx, y, m, dim)
 
         local m_title = FrameContainer:new{
             width = cell_w * 7,
@@ -1263,9 +1529,10 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
             CenterContainer:new{
                 dimen = { w = cell_w * 7, h = m_title_h },
                 TextWidget:new{
-                    text = string.format("%d 年 %02d 月", y, m),
-                    face = Font:getFace("cfont", 20),
+                    text = string.format("%d 年 %02d 月%s", y, m, h_summary),
+                    face = Font:getFace("cfont", 19),
                     bold = true,
+                    max_width = cell_w * 7 - Screen:scaleBySize(10),
                     fgcolor = is_focus and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
                 },
             },
@@ -1303,9 +1570,13 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
             local valid = (d_num >= 1 and d_num <= dim)
             local is_today = (is_cur_ym and valid and d_num == now.day)
             local is_wknd = ((slot % 7 == 1) or (slot % 7 == 0))
+            local is_rest, h_name = false, nil
+            if valid then
+                is_rest, h_name = app:getDayHolidayInfo(ctx, y, m, d_num, is_wknd)
+            end
 
             local cell = app:buildDayCell(
-                prefs, cell_w, cell_h, tostring(d_num), d_font, valid, is_today, is_wknd
+                prefs, cell_w, cell_h, tostring(d_num), d_font, valid, is_today, is_rest, (h_name ~= nil)
             )
             table.insert(d_row, cell)
             if slot % 7 == 0 then
@@ -1341,6 +1612,12 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
                     range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
                 },
             },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = pad_y + header_h + Screen:scaleBySize(30) },
+                },
+            },
             PanThreeMonth = {
                 GestureRange:new{
                     ges = "pan_release",
@@ -1361,14 +1638,18 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         main_group,
     }
 
+    view.onHoldTopSettings = function()
+        app:showSettingsDialog(ctx)
+        return true
+    end
     view.onTapThreeMonth = function(_, arg, ges)
         app:wakeFrontlight(ctx)
         local ev = ges or arg
-        local pos = ev and ev.pos
+        local pos = ev and (ev.pos or ev.start_pos)
         if pos and pos.x and pos.y then
-            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
-                local left_lim = pad_x + btn_w + Screen:scaleBySize(20)
-                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(20)
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(22)) then
+                local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
+                local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
                 if pos.x <= left_lim then
                     app:showDashboard(ctx, true, "full", true, false)
                     return true
@@ -1392,15 +1673,13 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
 end
 
 function App:onTick(ctx)
-    -- 隱藏設定視窗開啟中時暫停自動重繪，避免打斷操作
     if ctx.settings_dialog then return end
 
-    local in_market = self:isMarketHours()
+    local in_market = self:isMarketHours(ctx)
     local online = self:hasWifi()
     local today_str = os.date("%Y-%m-%d")
     local cur_min_key = os.date("%Y-%m-%d %H:%M")
 
-    -- 任何時候一旦沒網路：強制保持（或立刻退回）年曆畫面
     if not online then
         ctx.net_failed = true
         if ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
@@ -1431,7 +1710,6 @@ function App:onTick(ctx)
         end
     end
 
-    -- 每分鐘局部更新頂部 AM/PM 時間與天氣
     if ctx.current_mode == "year_cal" then
         if ctx.cal_rendered_date ~= today_str then
             self:showYearCalendar(ctx, "full", false)
