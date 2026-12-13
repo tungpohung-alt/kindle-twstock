@@ -1690,7 +1690,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
 
     local view = InputContainer:new{
         dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
+        modal = false,
         covers_fullscreen = true,
         ges_events = {
             TapTopSettings = {
@@ -1951,7 +1951,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local view = InputContainer:new{
         key_events = pageKeyEvents(),
         dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
+        modal = false,
         covers_fullscreen = true,
         ges_events = {
             TapTopSettings = {
@@ -2166,7 +2166,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     local view = InputContainer:new{
         key_events = pageKeyEvents(),
         dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
+        modal = false,
         covers_fullscreen = true,
         ges_events = {
             TapTopSettings = {
