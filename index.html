@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Kindle 台股看盤與年曆</title>
+<title>Kindle / iPhone 共用看板</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -17,21 +17,19 @@
   .eink-flash { animation: flash 0.25s ease; }
   @keyframes flash { 0% { filter: invert(1); } 100% { filter: invert(0); } }
 
-  /* 頂部微型控制列（可點擊切換模擬時段） */
   .ctrl-bar {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 13px; font-weight: 700; padding-bottom: 4px; border-bottom: 2px solid #000;
+    font-size: 12px; font-weight: 700; padding-bottom: 4px; border-bottom: 2px solid #000;
     margin-bottom: 6px; flex-shrink: 0;
   }
-  .ctrl-btns { display: flex; gap: 6px; }
+  .ctrl-btns { display: flex; gap: 5px; }
   .ctrl-btn {
     border: 1.5px solid #000; background: #fff; color: #000;
-    padding: 2px 7px; font-size: 12px; font-weight: 700; border-radius: 4px;
+    padding: 2px 6px; font-size: 11px; font-weight: 700; border-radius: 4px;
   }
   .ctrl-btn.active { background: #000; color: #fff; }
 
-  /* 雙股看盤模式 */
-  .stock-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .stock-wrap { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; cursor: pointer; }
   .stock-card {
     flex: 1; border: 3px solid #000; border-radius: 10px; padding: 10px 12px;
     display: flex; flex-direction: column; justify-content: space-between; min-height: 0;
@@ -49,13 +47,13 @@
   .s-badge.down { background: #fff; color: #000; }
   .chart-box { flex: 1; width: 100%; min-height: 80px; position: relative; }
   canvas { width: 100%; height: 100%; display: block; }
+  .stock-hint { text-align: center; font-size: 12px; font-weight: 700; color: #333; padding-top: 2px; }
 
-  /* 極限滿版無邊框年曆 */
   .year-grid {
     flex: 1; display: grid; grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(4, 1fr); gap: 6px 8px; min-height: 0;
   }
-  .m-block { display: flex; flex-direction: column; min-height: 0; }
+  .m-block { display: flex; flex-direction: column; min-height: 0; cursor: pointer; }
   .m-title {
     font-size: 17px; font-weight: 900; padding: 1px 4px; margin-bottom: 2px;
     border-bottom: 2px solid #000;
@@ -72,9 +70,8 @@
   .d-cell.wknd { color: #777; font-weight: 600; }
   .d-cell.today { background: #000; color: #fff; font-weight: 900; border-radius: 3px; }
 
-  /* 單月大字體月曆 */
-  .month-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  .mv-head { text-align: center; font-size: 28px; font-weight: 900; padding: 4px 0 8px; }
+  .month-view { flex: 1; display: flex; flex-direction: column; min-height: 0; cursor: pointer; }
+  .mv-head { text-align: center; font-size: 26px; font-weight: 900; padding: 4px 0 8px; }
   .mv-wk {
     display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
     font-size: 20px; font-weight: 900; border-bottom: 2.5px solid #000; padding-bottom: 4px;
@@ -94,30 +91,80 @@
 <body>
 <div id="app">
   <div class="ctrl-bar">
-    <span id="status-txt">載入中...</span>
+    <span id="status-txt">同步 app.lua 中...</span>
     <div class="ctrl-btns">
-      <button class="ctrl-btn" id="btn-auto" onclick="setMode('auto')">自動排程</button>
-      <button class="ctrl-btn" id="btn-stock" onclick="setMode('stock')">看盤</button>
-      <button class="ctrl-btn" id="btn-year" onclick="setMode('year')">年曆</button>
+      <button class="ctrl-btn" id="btn-sim" onclick="toggleSimMarket()">盤中模擬:關</button>
+      <button class="ctrl-btn" id="btn-stock" onclick="goStock()">看盤</button>
+      <button class="ctrl-btn" id="btn-year" onclick="goYear()">年曆</button>
     </div>
   </div>
   <div id="view-root" style="flex:1; display:flex; flex-direction:column; min-height:0;"></div>
 </div>
 
 <script>
-const STOCKS = [
-  { code: "^TWII", name: "加權指數" },
-  { code: "0050.TW", name: "元大台灣50" }
-];
-let overrideMode = "auto";
+const APP_LUA_URL = "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/app.lua";
+
+// 動態設定（會自動從 GitHub 的 app.lua 同步覆寫）
+let CFG = {
+  openMins: 9 * 60,
+  closeMins: 13 * 60 + 30,
+  weekdaysOnly: true,
+  idleLimitSec: 120,
+  stocks: [
+    { code: "^TWII", name: "加權指數" },
+    { code: "0050.TW", name: "元大台灣50" }
+  ]
+};
+
+let lastLuaText = "";
+let simMarketForce = false;
+let currentView = "auto";
 let selectedMonth = null;
+let idleSeconds = 0;
+
+// 直接解析 GitHub 上的 app.lua 參數與股票清單，達成改一檔雙端同步
+async function syncFromAppLua(forceRender = false) {
+  try {
+    const res = await fetch(`${APP_LUA_URL}?t=${Date.now()}`);
+    if (!res.ok) return;
+    const lua = await res.text();
+    if (!lua || lua === lastLuaText) return;
+    lastLuaText = lua;
+
+    const oh = lua.match(/OPEN_HOUR\s*,\s*OPEN_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
+    if (oh) CFG.openMins = parseInt(oh[1], 10) * 60 + parseInt(oh[2], 10);
+
+    const ch = lua.match(/CLOSE_HOUR\s*,\s*CLOSE_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
+    if (ch) CFG.closeMins = parseInt(ch[1], 10) * 60 + parseInt(ch[2], 10);
+
+    const wk = lua.match(/WEEKDAYS_ONLY\s*=\s*(true|false)/);
+    if (wk) CFG.weekdaysOnly = (wk[1] === "true");
+
+    const idle = lua.match(/IDLE_RETURN_SECONDS\s*=\s*(\d+)/);
+    if (idle) CFG.idleLimitSec = parseInt(idle[1], 10);
+
+    const stockBlock = lua.match(/TARGET_STOCKS\s*=\s*\{([\s\S]*?)\n\}/);
+    if (stockBlock) {
+      const items = [...stockBlock[1].matchAll(/code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/g)];
+      if (items.length > 0) {
+        CFG.stocks = items.map(m => ({ code: m[1], name: m[2] }));
+      }
+    }
+
+    if (forceRender) {
+      flashScreen();
+      render();
+    }
+  } catch (e) {}
+}
 
 function isMarketHours() {
+  if (simMarketForce) return true;
   const now = new Date();
-  const day = now.getDay(); // 0=日, 6=六
-  if (day === 0 || day === 6) return false;
+  const day = now.getDay();
+  if (CFG.weekdaysOnly && (day === 0 || day === 6)) return false;
   const mins = now.getHours() * 60 + now.getMinutes();
-  return mins >= 540 && mins < 810; // 09:00 ~ 13:30
+  return mins >= CFG.openMins && mins < CFG.closeMins;
 }
 
 function flashScreen() {
@@ -127,12 +174,15 @@ function flashScreen() {
   el.classList.add("eink-flash");
 }
 
-function setMode(m) {
-  overrideMode = m;
-  selectedMonth = null;
-  flashScreen();
-  render();
+function toggleSimMarket() {
+  simMarketForce = !simMarketForce;
+  idleSeconds = 0;
+  simMarketForce ? goStock() : goYear();
 }
+
+function goStock() { currentView = "stock"; selectedMonth = null; idleSeconds = 0; flashScreen(); render(); }
+function goYear()  { currentView = "year";  selectedMonth = null; idleSeconds = 0; flashScreen(); render(); }
+function openMonth(m) { currentView = "month"; selectedMonth = m; idleSeconds = 0; flashScreen(); render(); }
 
 async function fetchQuote(symbol) {
   try {
@@ -155,21 +205,8 @@ async function fetchQuote(symbol) {
       points: closes.length > 1 ? closes : [prev, price]
     };
   } catch (e) {
-    // 備援模擬走勢（若跨域代理暫時忙線）
-    const isIdx = symbol === "^TWII";
-    const prev = isIdx ? 22850.00 : 192.50;
-    const pts = isIdx
-      ? [22880, 22910, 22890, 22940, 22995, 22960, 23025]
-      : [192.8, 193.2, 193.0, 193.6, 194.1, 193.9, 194.45];
-    const price = pts[pts.length - 1];
-    const diff = price - prev;
-    return {
-      price: price.toFixed(2),
-      diff,
-      change: `+${diff.toFixed(2)} (+${((diff / prev) * 100).toFixed(2)}%)`,
-      prev,
-      points: pts
-    };
+    const prev = 100.00;
+    return { price: "讀取中", diff: 0, change: "--", prev, points: [100, 100] };
   }
 }
 
@@ -189,7 +226,6 @@ function drawChart(canvas, points, prev) {
   maxV += span * 0.12;
   const toY = v => h - ((v - minV) / (maxV - minV)) * h;
 
-  // 昨收平盤虛線
   const py = toY(prev);
   ctx.save();
   ctx.strokeStyle = "#666";
@@ -201,7 +237,6 @@ function drawChart(canvas, points, prev) {
   ctx.stroke();
   ctx.restore();
 
-  // 分時走勢粗黑線
   ctx.strokeStyle = "#000";
   ctx.lineWidth = 3.5;
   ctx.lineJoin = "round";
@@ -215,10 +250,10 @@ function drawChart(canvas, points, prev) {
 }
 
 async function renderStockView(root) {
-  root.innerHTML = `<div class="stock-wrap" id="sw"></div>`;
+  root.innerHTML = `<div class="stock-wrap" id="sw" onclick="goYear()"></div>`;
   const sw = document.getElementById("sw");
-  for (let i = 0; i < STOCKS.length; i++) {
-    const s = STOCKS[i];
+  for (let i = 0; i < CFG.stocks.length; i++) {
+    const s = CFG.stocks[i];
     const q = await fetchQuote(s.code);
     const isUp = q.diff >= 0;
     const card = document.createElement("div");
@@ -237,17 +272,21 @@ async function renderStockView(root) {
     sw.appendChild(card);
     requestAnimationFrame(() => drawChart(document.getElementById(`cv-${i}`), q.points, q.prev));
   }
+  const hint = document.createElement("div");
+  hint.className = "stock-hint";
+  hint.textContent = "輕點螢幕任一處切換至年曆（虛線為昨收平盤）";
+  sw.appendChild(hint);
 }
 
 function renderYearView(root) {
   const now = new Date();
   const y = now.getFullYear(), curM = now.getMonth() + 1, today = now.getDate();
-  let html = `<div class="year-grid">`;
+  let html = `<div class="year-grid" onclick="idleSeconds=0">`;
   for (let m = 1; m <= 12; m++) {
     const isCurM = m === curM;
     const firstWday = new Date(y, m - 1, 1).getDay();
     const dim = new Date(y, m, 0).getDate();
-    html += `<div class="m-block" onclick="openMonth(${m})">
+    html += `<div class="m-block" onclick="event.stopPropagation(); openMonth(${m})">
       <div class="m-title ${isCurM ? "cur" : ""}">${m}月</div>
       <div class="d-grid">`;
     for (let slot = 0; slot < 42; slot++) {
@@ -263,20 +302,14 @@ function renderYearView(root) {
   root.innerHTML = html;
 }
 
-function openMonth(m) {
-  selectedMonth = m;
-  flashScreen();
-  render();
-}
-
 function renderMonthView(root, m) {
   const now = new Date();
   const y = now.getFullYear(), curM = now.getMonth() + 1, today = now.getDate();
   const firstWday = new Date(y, m - 1, 1).getDay();
   const dim = new Date(y, m, 0).getDate();
   const wks = ["日", "一", "二", "三", "四", "五", "六"];
-  let html = `<div class="month-view" onclick="selectedMonth=null;flashScreen();render()">
-    <div class="mv-head">${y} 年 ${String(m).padStart(2, "0")} 月 (輕點返回)</div>
+  let html = `<div class="month-view" onclick="goYear()">
+    <div class="mv-head">${y} 年 ${String(m).padStart(2, "0")} 月 (輕點回年曆)</div>
     <div class="mv-wk">${wks.map(w => `<div>${w}</div>`).join("")}</div>
     <div class="mv-days">`;
   for (let slot = 0; slot < 42; slot++) {
@@ -290,28 +323,58 @@ function renderMonthView(root, m) {
   root.innerHTML = html;
 }
 
-function render() {
+function updateHeaderStatus() {
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  const mode = overrideMode === "auto" ? (isMarketHours() ? "stock" : "year") : overrideMode;
+  const inMkt = isMarketHours();
+  let extra = "";
+  if (inMkt && (currentView === "year" || currentView === "month")) {
+    const left = Math.max(0, CFG.idleLimitSec - idleSeconds);
+    extra = ` | ${left}s後回看盤`;
+  }
+  document.getElementById("status-txt").textContent = `${now.getMonth() + 1}/${now.getDate()} ${hhmm}${extra}`;
+  document.getElementById("btn-sim").textContent = simMarketForce ? "盤中模擬:開" : "盤中模擬:關";
+  document.getElementById("btn-sim").className = `ctrl-btn ${simMarketForce ? "active" : ""}`;
+  document.getElementById("btn-stock").className = `ctrl-btn ${currentView === "stock" ? "active" : ""}`;
+  document.getElementById("btn-year").className = `ctrl-btn ${currentView !== "stock" ? "active" : ""}`;
+}
 
-  document.getElementById("btn-auto").className = `ctrl-btn ${overrideMode === "auto" ? "active" : ""}`;
-  document.getElementById("btn-stock").className = `ctrl-btn ${overrideMode === "stock" ? "active" : ""}`;
-  document.getElementById("btn-year").className = `ctrl-btn ${overrideMode === "year" ? "active" : ""}`;
-  document.getElementById("status-txt").textContent = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${hhmm}`;
-
+function render() {
+  if (currentView === "auto") {
+    currentView = isMarketHours() ? "stock" : "year";
+  }
+  updateHeaderStatus();
   const root = document.getElementById("view-root");
-  if (selectedMonth) {
+  if (currentView === "month" && selectedMonth) {
     renderMonthView(root, selectedMonth);
-  } else if (mode === "stock") {
+  } else if (currentView === "stock") {
     renderStockView(root);
   } else {
     renderYearView(root);
   }
 }
 
-render();
-setInterval(render, 60000);
+(async function init() {
+  await syncFromAppLua(false);
+  render();
+  // 每秒計時（閒置回歸 + 跨時段切換）
+  setInterval(() => {
+    const inMkt = isMarketHours();
+    if (inMkt && (currentView === "year" || currentView === "month")) {
+      idleSeconds++;
+      if (idleSeconds >= CFG.idleLimitSec) {
+        goStock();
+        return;
+      }
+    } else if (!inMkt && currentView === "stock" && !simMarketForce) {
+      goYear();
+      return;
+    }
+    updateHeaderStatus();
+  }, 1000);
+  // 每 60 秒背景同步一次 app.lua，只要 GitHub 有改動，iPhone 與 Kindle 同步更新
+  setInterval(() => syncFromAppLua(true), 60000);
+})();
 </script>
 </body>
 </html>
