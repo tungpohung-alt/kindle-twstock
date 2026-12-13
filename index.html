@@ -94,7 +94,7 @@
     <span id="status-txt">同步 app.lua 中...</span>
     <div class="ctrl-btns" onclick="event.stopPropagation()">
       <button class="ctrl-btn" id="btn-sim" onclick="toggleSimMarket()">盤中模擬:關</button>
-      <button class="ctrl-btn" id="btn-stock" onclick="goStock()">看盤</button>
+      <button class="ctrl-btn" id="btn-stock" onclick="goStock(true)">看盤</button>
       <button class="ctrl-btn" id="btn-year" onclick="goYear()">年曆</button>
     </div>
   </div>
@@ -118,12 +118,15 @@ let CFG = {
 let lastLuaText = "";
 let syncTag = "預設";
 let simMarketForce = false;
+let manualStockLock = false; // 手動點擊看盤時鎖定，避免非開盤時段被 1 秒踢回年曆
+let lastMarketState = null;
 let currentView = "auto";
 let selectedMonth = null;
 let idleSeconds = 0;
 
 function handleGlobalTap(e) {
   if (currentView === "stock") {
+    manualStockLock = false;
     goYear();
   }
 }
@@ -190,13 +193,37 @@ function flashScreen() {
 
 function toggleSimMarket() {
   simMarketForce = !simMarketForce;
+  manualStockLock = false;
   idleSeconds = 0;
-  simMarketForce ? goStock() : goYear();
+  lastMarketState = isMarketHours();
+  simMarketForce ? goStock(false) : goYear();
 }
 
-function goStock() { currentView = "stock"; selectedMonth = null; idleSeconds = 0; flashScreen(); render(); }
-function goYear()  { currentView = "year";  selectedMonth = null; idleSeconds = 0; flashScreen(); render(); }
-function openMonth(m) { currentView = "month"; selectedMonth = m; idleSeconds = 0; flashScreen(); render(); }
+function goStock(isManual = false) {
+  if (isManual) manualStockLock = true;
+  currentView = "stock";
+  selectedMonth = null;
+  idleSeconds = 0;
+  flashScreen();
+  render();
+}
+
+function goYear() {
+  manualStockLock = false;
+  currentView = "year";
+  selectedMonth = null;
+  idleSeconds = 0;
+  flashScreen();
+  render();
+}
+
+function openMonth(m) {
+  currentView = "month";
+  selectedMonth = m;
+  idleSeconds = 0;
+  flashScreen();
+  render();
+}
 
 async function fetchQuote(symbol) {
   const controller = new AbortController();
@@ -386,18 +413,24 @@ function render() {
 
 (async function init() {
   await syncFromAppLua(false);
+  lastMarketState = isMarketHours();
   render();
   setInterval(() => {
     const inMkt = isMarketHours();
+    // 僅在「開盤 → 收盤」狀態剛轉換的瞬間才自動退回年曆，不干擾手動點擊看盤
+    if (lastMarketState === true && inMkt === false) {
+      lastMarketState = false;
+      goYear();
+      return;
+    }
+    lastMarketState = inMkt;
+
     if (inMkt && (currentView === "year" || currentView === "month")) {
       idleSeconds++;
       if (idleSeconds >= CFG.idleLimitSec) {
-        goStock();
+        goStock(false);
         return;
       }
-    } else if (!inMkt && currentView === "stock" && !simMarketForce) {
-      goYear();
-      return;
     }
     updateHeaderStatus();
   }, 1000);
