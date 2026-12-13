@@ -7,7 +7,6 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local VerticalSpan = require("ui/widget/verticalspan")
 local TextWidget = require("ui/widget/textwidget")
 local Widget = require("ui/widget/widget")
-local Button = require("ui/widget/button")
 local ButtonDialog = require("ui/widget/buttondialog")
 local InputDialog = require("ui/widget/inputdialog")
 local InfoMessage = require("ui/widget/infomessage")
@@ -35,7 +34,7 @@ local CLOSE_HOUR, CLOSE_MIN = 13, 30
 local WEEKDAYS_ONLY         = true
 local IDLE_RETURN_SECONDS   = 120
 
--- 第一格固定台股大盤不變，其餘 3 格可在 Kindle 設定面板自訂（雙分割 2 格 / 四分割 4 格）
+-- 第一格固定台股大盤不變，其餘 3 格可在 Kindle 設定面板自訂（預設 2 格雙分割，可切為 4 格四分割）
 local FIXED_TWII = { code = "^TWII", name = "加權指數" }
 
 local TARGET_STOCKS = {
@@ -43,28 +42,33 @@ local TARGET_STOCKS = {
     { code = "0050.TW", name = "元大台灣50" },
 }
 
--- 公司所在位置經緯度（高雄，可視需要微調）
+-- 公司所在位置經緯度（目前為高雄，可視需要微調）
 local WEATHER_LAT        = 22.6468
 local WEATHER_LON        = 120.3323
 local KEEP_AWAKE_FOREVER = true
 local PLUGIN_DIR         = "/mnt/us/koreader/plugins/twstock.koplugin/"
 local PREFS_PATH         = PLUGIN_DIR .. "user_prefs.json"
 
--- 預設實機設定（短按頂部中央「日期時間｜天氣」或長按畫面任一處開啟調整）
 local DEFAULT_PREFS = {
     style_mode          = "high_contrast", -- "high_contrast" | "pure_black" | "classic"
-    cal_font_size       = 19,              -- 17 ~ 22
+    cal_font_size       = 19,              -- 17 ~ 23
     three_focus_size    = 23,              -- 三月視圖焦點月字級
     three_other_size    = 20,              -- 三月視圖其他兩月字級
     cal_bold            = true,            -- true | false
-    wknd_fg_hex         = 0x00,            -- 週末字色深淺 (0x00 純黑 ~ 0x88 淺灰)
-    wknd_bg_hex         = 0xCC,            -- 週末格底色深淺 (預設 0xCC 無背光即清晰可辨)
+    wknd_fg_hex         = 0x00,            -- 週末字色深淺 (0x00 純黑 ~ 0xAA 灰)
+    wknd_bg_hex         = 0xDD,            -- 週末格底色 (0xFF 無 ~ 0x99 深；Voyage 只有 16 階灰，用 0x11 的倍數)
     stock_layout        = "dual",          -- "dual" (雙分割) | "quad" (四分割)
-    custom_slots        = { "0050.TW", "2330.TW", "AAPL" }, -- 第 2~4 格
+    custom_slots        = { "0050.TW", "2330.TW", "AAPL" }, -- 第 2~4 格（台股大盤第 1 格固定不動）
     stock_refresh_min   = 5,               -- 1, 3, 5, 10, 15 分鐘
     weather_refresh_min = 30,              -- 15, 30, 60, 120 分鐘
     fl_auto_off_sec     = 30,              -- 0(不自動關), 15, 30, 60 秒
     fl_touch_level      = 10,              -- 4, 8, 10, 14, 18
+    font_face           = "cfont",         -- cfont / ffont / tfont / infofont / koreader/fonts 內的檔名
+    text_scale          = 100,             -- 全域文字大小 % (90 ~ 120)
+    show_wd_header      = true,            -- 三月視圖星期列
+    year_wd_header      = false,           -- 年曆(12 個月)視圖星期列
+    wd_style            = "zh",            -- "zh" 日一二三… | "en" SMTWTFS
+    touch_log           = true,            -- 觸控除錯記錄 (touch.log，確認沒問題可關)
 }
 
 -- 內建離線備援：2026 & 2027 台灣國定假日（連網時會自動抓取官方同步 JSON 並快取）
@@ -134,59 +138,107 @@ local WDAY_ZH = { "日", "一", "二", "三", "四", "五", "六" }
 
 local STYLE_OPTIONS = { "high_contrast", "pure_black", "classic" }
 local STYLE_LABELS = {
-    high_contrast = "粗黑+灰底",
-    pure_black    = "純黑框線",
+    high_contrast = "極限粗黑+自訂底",
+    pure_black    = "純黑框線(零灰字)",
     classic       = "原始灰字",
 }
 local FONT_SIZE_OPTIONS    = { 17, 18, 19, 20, 21, 22 }
 local THREE_FOCUS_OPTIONS  = { 20, 22, 23, 24, 26 }
 local THREE_OTHER_OPTIONS  = { 18, 19, 20, 22, 24 }
-local WKND_FG_OPTIONS      = { 0x00, 0x22, 0x44, 0x66, 0x88 }
-local WKND_BG_OPTIONS      = { 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }
+local WKND_FG_OPTIONS      = { 0x00, 0x33, 0x55 }
+local WKND_BG_OPTIONS      = { 0xFF, 0xDD, 0xCC, 0xBB, 0xAA, 0x99 }
 local STOCK_MIN_OPTIONS    = { 1, 3, 5, 10, 15 }
 local WEATHER_MIN_OPTIONS  = { 15, 30, 60, 120 }
 local FL_SEC_OPTIONS       = { 0, 15, 30, 60 }
 local FL_LEVEL_OPTIONS     = { 4, 8, 10, 14, 18 }
 
-local WKND_BG_LABELS = {
-    [0x99] = "0x99深灰",
-    [0xAA] = "0xAA中深",
-    [0xBB] = "0xBB中灰",
-    [0xCC] = "0xCC中淺",
-    [0xDD] = "0xDD淺灰",
-    [0xEE] = "0xEE極淺",
-    [0xFF] = "0xFF純白",
-}
+local SCALE_OPTIONS     = { 90, 100, 110, 120 }
+local WD_STYLE_OPTIONS  = { "zh", "en" }
+local WD_STYLE_LABELS   = { zh = "日一二", en = "SMTWTFS" }
+local WDAY_EN           = { "S", "M", "T", "W", "T", "F", "S" }
+local FONT_LABELS       = { cfont = "預設", ffont = "襯線", tfont = "粗標題", infofont = "資訊" }
+local STYLE_SHORT       = { high_contrast = "粗黑+底色", pure_black = "純黑框", classic = "灰字" }
+local WKND_BG_NAMES     = { [0xFF] = "無", [0xDD] = "淺", [0xCC] = "中淺", [0xBB] = "中", [0xAA] = "中深", [0x99] = "深" }
+local WKND_FG_NAMES     = { [0x00] = "純黑", [0x33] = "深灰", [0x55] = "灰" }
 
-local WKND_FG_LABELS = {
-    [0x00] = "0x00純黑",
-    [0x22] = "0x22極深",
-    [0x44] = "0x44深灰",
-    [0x66] = "0x66中灰",
-    [0x88] = "0x88淺灰",
-}
+-- 全域字體 / 字級：所有 getFace(size) 都會套用 prefs.font_face 與 prefs.text_scale
+local FACE_NAME, SIZE_SCALE = "cfont", 1.0
+local function getFace(size)
+    local sz = math.max(8, math.floor((size or 19) * SIZE_SCALE + 0.5))
+    if FACE_NAME ~= "cfont" then
+        local ok, face = pcall(Font.getFace, Font, FACE_NAME, sz)
+        if ok and face then return face end
+    end
+    return Font:getFace("cfont", sz)
+end
 
--- 正確呼叫 KOReader Blitbuffer.Color8(0x00~0xFF) 精準產生 256 階電子紙灰階
+local FONT_OPTIONS_CACHE
+local function getFontOptions()
+    if FONT_OPTIONS_CACHE then return FONT_OPTIONS_CACHE end
+    local list = { "cfont", "ffont", "tfont", "infofont" }
+    pcall(function()
+        local p = io.popen("ls /mnt/us/koreader/fonts 2>/dev/null")
+        if p then
+            for line in p:lines() do
+                local low = line:lower()
+                if low:match("%.ttf$") or low:match("%.otf$") or low:match("%.ttc$") then
+                    table.insert(list, line)
+                    if #list >= 12 then break end
+                end
+            end
+            p:close()
+        end
+    end)
+    FONT_OPTIONS_CACHE = list
+    return list
+end
+
+local ok_socket, socket = pcall(require, "socket")
+local function nowTs()
+    if ok_socket and socket and socket.gettime then return socket.gettime() end
+    return os.time()
+end
+
+-- 觸控除錯記錄：每次手勢、被擋原因、面板顯示/關閉都會寫進 touch.log (上限約 40KB)
+local TOUCH_LOG = PLUGIN_DIR .. "touch.log"
+local function touchLog(ctx, ...)
+    if ctx and ctx.prefs and ctx.prefs.touch_log == false then return end
+    local parts = {}
+    for _, v in ipairs({ ... }) do parts[#parts + 1] = tostring(v) end
+    pcall(function()
+        local f = io.open(TOUCH_LOG, "a")
+        if not f then return end
+        local size = f:seek("end") or 0
+        if size > 40000 then
+            f:close()
+            f = io.open(TOUCH_LOG, "w")
+            if not f then return end
+        end
+        f:write(string.format("%s.%03d %s\n", os.date("%H:%M:%S"), math.floor((nowTs() % 1) * 1000), table.concat(parts, " ")))
+        f:close()
+    end)
+end
+
 local function gray8(val)
     local v = math.max(0, math.min(255, math.floor(val or 0)))
     if Blitbuffer.Color8 then
-        local ok, c = pcall(Blitbuffer.Color8, v)
+        local ok8, c8 = pcall(Blitbuffer.Color8, v)
+        if ok8 and c8 then return c8 end
+    end
+    if Blitbuffer.gray8 then
+        local ok, c = pcall(Blitbuffer.gray8, v)
         if ok and c then return c end
     end
-    if Blitbuffer.COLOR_GRAY_E and v >= 0xE8 then return Blitbuffer.COLOR_GRAY_E end
-    if Blitbuffer.COLOR_GRAY_D and v >= 0xD5 then return Blitbuffer.COLOR_GRAY_D end
-    if Blitbuffer.COLOR_GRAY_B and v >= 0xB5 then return Blitbuffer.COLOR_GRAY_B end
+    if Blitbuffer.COLOR_GRAY_E and v >= 0xE5 then return Blitbuffer.COLOR_GRAY_E end
+    if Blitbuffer.COLOR_GRAY_D and v >= 0xD0 then return Blitbuffer.COLOR_GRAY_D end
     if Blitbuffer.COLOR_GRAY_9 and v >= 0x90 then return Blitbuffer.COLOR_GRAY_9 end
-    if Blitbuffer.COLOR_GRAY_7 and v >= 0x70 then return Blitbuffer.COLOR_GRAY_7 end
-    if Blitbuffer.COLOR_GRAY_5 and v >= 0x48 then return Blitbuffer.COLOR_GRAY_5 end
-    if Blitbuffer.COLOR_GRAY_3 and v >= 0x20 then return Blitbuffer.COLOR_GRAY_3 end
+    if Blitbuffer.COLOR_GRAY_5 and v >= 0x50 then return Blitbuffer.COLOR_GRAY_5 end
     if v <= 0x20 then return Blitbuffer.COLOR_BLACK end
     return Blitbuffer.COLOR_WHITE
 end
 
-local function formatGrayLabel(map, val)
-    local v = math.max(0, math.min(255, math.floor(val or 0)))
-    return (map and map[v]) or string.format("0x%02X", v)
+local function formatHexByte(val)
+    return string.format("0x%02X", math.max(0, math.min(255, math.floor(val or 0))))
 end
 
 local function normalizeSymbol(raw)
@@ -236,6 +288,7 @@ local function shortenHolidayName(desc)
     return table.concat(chars)
 end
 
+-- 統一從手勢事件物件取出螢幕座標 (支援單層或巢狀 pos/start_pos)
 local function extractTouchPos(arg, ges)
     local candidates = { ges, arg }
     for _, ev in ipairs(candidates) do
@@ -252,6 +305,11 @@ local function extractTouchPos(arg, ges)
         end
     end
     return nil, nil
+end
+
+function App:applyTextPrefs(prefs)
+    FACE_NAME  = prefs.font_face or "cfont"
+    SIZE_SCALE = (tonumber(prefs.text_scale) or 100) / 100
 end
 
 function App:loadPrefs(ctx)
@@ -285,6 +343,8 @@ function App:loadPrefs(ctx)
             end
         end
     end
+    if prefs.wknd_bg_hex == 0xEE then prefs.wknd_bg_hex = DEFAULT_PREFS.wknd_bg_hex end -- 舊預設幾乎等於白色
+    self:applyTextPrefs(prefs)
     ctx.prefs = prefs
     return prefs
 end
@@ -517,76 +577,71 @@ function App:getWeatherText(ctx, force_fetch)
     return fallback
 end
 
--- 原生 KOReader Button 頂部列：左/中/右皆由子元件直接接管點擊，中央無邊框保持乾淨介面
-function App:buildTopBar(ctx, view, grid_w, btn_w, left_label, right_label, on_left, on_center, on_right)
-    local app = self
+function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     local prefs = self:loadPrefs(ctx)
     local now = os.date("*t")
     local time_str = self:formatTime12(now)
     local wday_str = WDAY_ZH[now.wday] or ""
     local weather_str = self:getWeatherText(ctx, false)
-    local mid_w = math.max(80, grid_w - btn_w * 2)
+    local mid_w = grid_w - btn_w * 2
+    local bar_inner_h = header_h - Screen:scaleBySize(4)
 
-    local btn_left = Button:new{
-        text = left_label,
+    local btn_left = FrameContainer:new{
         width = btn_w,
+        height = bar_inner_h,
+        padding = 0,
         bordersize = Screen:scaleBySize(2),
-        margin = 0,
-        padding_h = Screen:scaleBySize(4),
-        padding_v = Screen:scaleBySize(7),
-        text_font_face = "cfont",
-        text_font_size = 19,
-        text_font_bold = true,
-        show_parent = view,
-        callback = function()
-            app:wakeFrontlight(ctx)
-            if on_left then on_left() end
-        end,
+        color = Blitbuffer.COLOR_BLACK,
+        background = Blitbuffer.COLOR_WHITE,
+        CenterContainer:new{
+            dimen = { w = btn_w, h = bar_inner_h },
+            TextWidget:new{
+                text = left_label,
+                face = getFace(19),
+                bold = true,
+            },
+        },
     }
 
     local center_text = string.format("%02d/%02d(%s) %s | %s", now.month, now.day, wday_str, time_str, weather_str)
-    local btn_center = Button:new{
-        text = center_text,
+    local top_title = FrameContainer:new{
         width = mid_w,
+        height = bar_inner_h,
+        padding = 0,
         bordersize = 0,
-        margin = 0,
-        padding_h = Screen:scaleBySize(4),
-        padding_v = Screen:scaleBySize(9),
-        text_font_face = "cfont",
-        text_font_size = 18,
-        text_font_bold = prefs.cal_bold,
-        show_parent = view,
-        callback = function()
-            app:wakeFrontlight(ctx)
-            if on_center then on_center() end
-        end,
-        hold_callback = function()
-            app:wakeFrontlight(ctx)
-            if on_center then on_center() end
-        end,
+        background = Blitbuffer.COLOR_WHITE,
+        CenterContainer:new{
+            dimen = { w = mid_w, h = bar_inner_h },
+            TextWidget:new{
+                text = center_text,
+                face = getFace(19),
+                bold = prefs.cal_bold,
+                max_width = mid_w - Screen:scaleBySize(8),
+            },
+        },
     }
 
-    local btn_right = Button:new{
-        text = right_label,
+    local btn_right = FrameContainer:new{
         width = btn_w,
+        height = bar_inner_h,
+        padding = 0,
         bordersize = Screen:scaleBySize(2),
-        margin = 0,
-        padding_h = Screen:scaleBySize(4),
-        padding_v = Screen:scaleBySize(7),
-        text_font_face = "cfont",
-        text_font_size = 19,
-        text_font_bold = true,
-        show_parent = view,
-        callback = function()
-            app:wakeFrontlight(ctx)
-            if on_right then on_right() end
-        end,
+        color = Blitbuffer.COLOR_BLACK,
+        background = Blitbuffer.COLOR_WHITE,
+        CenterContainer:new{
+            dimen = { w = btn_w, h = bar_inner_h },
+            TextWidget:new{
+                text = right_label,
+                face = getFace(19),
+                bold = true,
+            },
+        },
     }
 
     return HorizontalGroup:new{
         align = "center",
         btn_left,
-        btn_center,
+        top_title,
         btn_right,
     }
 end
@@ -741,10 +796,108 @@ function App:resetIdleTimer(ctx)
 end
 
 function App:closeSettingsDialog(ctx)
-    if ctx.settings_dialog then
-        UIManager:close(ctx.settings_dialog)
-        ctx.settings_dialog = nil
+    if ctx.settings_idle then
+        UIManager:unschedule(ctx.settings_idle)
+        ctx.settings_idle = nil
     end
+    if ctx.settings_dialog then
+        local d = ctx.settings_dialog
+        ctx.settings_dialog = nil
+        ctx.settings_closed_at = nowTs()
+        UIManager:close(d)
+    end
+end
+
+-- 面板收起後(完成 / 點外面 / 閒置)才一次重繪底圖，並清一次殘影
+function App:onSettingsClosed(ctx)
+    ctx.settings_dialog = nil
+    ctx.settings_closed_at = nowTs()
+    ctx.settings_opening_at = nil
+    if ctx.settings_idle then
+        UIManager:unschedule(ctx.settings_idle)
+        ctx.settings_idle = nil
+    end
+    touchLog(ctx, "settings", "CLOSED dirty=" .. tostring(ctx.prefs_dirty))
+    if ctx.prefs_dirty then
+        local fetch = (ctx.prefs_need_fetch == true)
+        ctx.prefs_dirty = false
+        ctx.prefs_need_fetch = false
+        self:savePrefs(ctx)
+        if fetch then ctx.quote_cache = {} end
+        self:redrawCurrentView(ctx, "full", fetch)
+    end
+end
+
+function App:finishSettings(ctx)
+    self:closeSettingsDialog(ctx)
+    self:onSettingsClosed(ctx)
+end
+
+-- 所有觸控進入點先過這關：回傳 true 代表這次手勢要吞掉
+--  1. 面板開啟中 / 正在開啟 / 剛關閉：不讓同一次觸控的 pan_release、hold_release 等穿透到底下的畫面
+--  2. 0.45 秒內重複事件(tap + pan_release 同時到)只處理第一個
+function App:swallowTouch(ctx, tag, arg, ges)
+    local t = nowTs()
+    local x, y = extractTouchPos(arg, ges)
+    local gname = (type(ges) == "table" and ges.ges) or "?"
+    local reason
+    if ctx.settings_dialog then
+        if ctx.settings_opened_at and (t - ctx.settings_opened_at) > 60 then
+            ctx.settings_dialog = nil -- 安全閥：面板意外殘留超過 60 秒就放行
+        else
+            reason = "dialog-open"
+        end
+    end
+    if not reason and ctx.settings_opening_at and (t - ctx.settings_opening_at) < 1.5 then
+        reason = "opening"
+    end
+    if not reason and ctx.settings_editing then reason = "editing-slot" end
+    if not reason and (t - (ctx.settings_closed_at or 0)) < 0.8 then reason = "just-closed" end
+    if not reason and (t - (ctx.last_touch_ts or 0)) < 0.45 then reason = "debounce" end
+    if not reason then ctx.last_touch_ts = t end
+    touchLog(ctx, tag, gname, tostring(x) .. "," .. tostring(y), reason or "PASS")
+    return reason ~= nil
+end
+
+-- 延遲 0.3 秒再開面板，避開觸控放開瞬間的殘餘事件
+function App:openSettingsDeferred(ctx)
+    if ctx.settings_dialog then return end
+    local t = nowTs()
+    if ctx.settings_opening_at and (t - ctx.settings_opening_at) < 1.5 then return end
+    ctx.settings_opening_at = t
+    ctx.settings_page = 1
+    local app = self
+    UIManager:scheduleIn(0.3, function()
+        app:showSettingsDialog(ctx)
+    end)
+end
+
+function App:buildWeekdayRow(prefs, cell_w, wk_h, font_sz, c_wknd_fg, c_wknd_bg)
+    local labels = (prefs.wd_style == "en") and WDAY_EN or WDAY_ZH
+    local row = HorizontalGroup:new{ align = "center" }
+    for i, wn in ipairs(labels) do
+        local is_wknd = (i == 1 or i == 7)
+        local wk_fg = (prefs.style_mode == "classic" and is_wknd) and Blitbuffer.COLOR_GRAY
+            or ((prefs.style_mode == "high_contrast" and is_wknd) and c_wknd_fg or Blitbuffer.COLOR_BLACK)
+        local wk_bg = (prefs.style_mode == "high_contrast" and is_wknd) and c_wknd_bg or Blitbuffer.COLOR_WHITE
+        table.insert(row, FrameContainer:new{
+            width = cell_w,
+            height = wk_h,
+            padding = 0,
+            bordersize = 0,
+            background = wk_bg,
+            CenterContainer:new{
+                dimen = { w = cell_w, h = wk_h },
+                TextWidget:new{
+                    text = wn,
+                    face = getFace(font_sz),
+                    bold = true,
+                    fgcolor = wk_fg,
+                },
+            },
+        })
+    end
+    return row
 end
 
 function App:redrawCurrentView(ctx, refresh_type, force_fetch_stock)
@@ -763,6 +916,7 @@ function App:promptEditSlot(ctx, slot_idx)
     local prefs = app:loadPrefs(ctx)
     prefs.custom_slots = prefs.custom_slots or { "0050.TW", "2330.TW", "AAPL" }
     local cur_val = prefs.custom_slots[slot_idx] or ""
+    ctx.settings_editing = true
 
     local input_dlg
     input_dlg = InputDialog:new{
@@ -774,6 +928,7 @@ function App:promptEditSlot(ctx, slot_idx)
                     text = "取消",
                     callback = function()
                         UIManager:close(input_dlg)
+                        ctx.settings_editing = false
                         app:showSettingsDialog(ctx)
                     end,
                 },
@@ -789,6 +944,9 @@ function App:promptEditSlot(ctx, slot_idx)
                             app:savePrefs(ctx)
                             ctx.quote_cache = {}
                         end
+                        ctx.settings_editing = false
+                        ctx.prefs_dirty = false
+                        ctx.prefs_need_fetch = false
                         app:closeSettingsDialog(ctx)
                         app:redrawCurrentView(ctx, "full", true)
                         app:showSettingsDialog(ctx)
@@ -803,224 +961,207 @@ function App:promptEditSlot(ctx, slot_idx)
     end
 end
 
--- 實機調整面板（短按頂部中央「日期時間｜天氣」或長按畫面任一處開啟，直接呼叫 UIManager:show）
+-- 點一下頂部中央(或長按頂部)開啟設定面板。分三頁：外觀 / 股票 / 系統。
+-- 每次按鈕只重開面板，不重繪底圖(電子紙不再一直閃)；按「完成」或點面板外面才一次 full refresh 套用。
+-- 25 秒沒操作會自動收起，收起後畫面上看不到任何設定痕跡。
 function App:showSettingsDialog(ctx)
     local app = self
     app:wakeFrontlight(ctx)
     app:closeSettingsDialog(ctx)
+    ctx.settings_opening_at = nowTs()
+    touchLog(ctx, "showSettingsDialog", "page=" .. tostring(ctx.settings_page or 1))
 
     local ok, err = pcall(function()
         local prefs = app:loadPrefs(ctx)
         prefs.custom_slots = prefs.custom_slots or { "0050.TW", "2330.TW", "AAPL" }
-        local style_txt = STYLE_LABELS[prefs.style_mode] or STYLE_LABELS.high_contrast
-        local bold_txt = prefs.cal_bold and "粗體" or "標準"
-        local fl_txt = (prefs.fl_auto_off_sec > 0) and (prefs.fl_auto_off_sec .. "秒關") or "手動"
-        local layout_txt = (prefs.stock_layout == "quad") and "四分割" or "雙分割"
+        local page = ctx.settings_page or 1
+        if page < 1 or page > 3 then page = 1 end
 
-        local function updateAndReopen(mutator)
+        local function reopen(mutator, need_fetch)
             mutator()
+            ctx.prefs_dirty = true
+            if need_fetch then ctx.prefs_need_fetch = true end
+            app:applyTextPrefs(prefs)
             app:savePrefs(ctx)
-            app:closeSettingsDialog(ctx)
-            app:redrawCurrentView(ctx, "ui", false)
             app:showSettingsDialog(ctx)
         end
-
-        local rows = {
-            {
-                {
-                    text = "風格：" .. style_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.style_mode = cycleOption(STYLE_OPTIONS, prefs.style_mode)
-                        end)
-                    end,
-                },
-                {
-                    text = "粗細：" .. bold_txt .. " / 字級" .. tostring(prefs.cal_font_size),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.cal_font_size = cycleOption(FONT_SIZE_OPTIONS, prefs.cal_font_size)
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "字體切換：" .. bold_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.cal_bold = not prefs.cal_bold
-                        end)
-                    end,
-                },
-                {
-                    text = "三月字級：" .. tostring(prefs.three_focus_size) .. "/" .. tostring(prefs.three_other_size),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.three_focus_size = cycleOption(THREE_FOCUS_OPTIONS, prefs.three_focus_size)
-                            prefs.three_other_size = cycleOption(THREE_OTHER_OPTIONS, prefs.three_other_size)
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "週末字色：" .. formatGrayLabel(WKND_FG_LABELS, prefs.wknd_fg_hex),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.wknd_fg_hex = cycleOption(WKND_FG_OPTIONS, prefs.wknd_fg_hex)
-                        end)
-                    end,
-                },
-                {
-                    text = "週末底色：" .. formatGrayLabel(WKND_BG_LABELS, prefs.wknd_bg_hex),
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.wknd_bg_hex = cycleOption(WKND_BG_OPTIONS, prefs.wknd_bg_hex)
-                        end)
-                    end,
-                },
-            },
-            {
-                {
-                    text = "股票版面：" .. layout_txt,
-                    callback = function()
-                        updateAndReopen(function()
-                            prefs.stock_layout = (prefs.stock_layout == "quad") and "dual" or "quad"
-                        end)
-                    end,
-                },
-                {
-                    text = "第2格：" .. tostring(prefs.custom_slots[1]),
-                    callback = function()
-                        app:closeSettingsDialog(ctx)
-                        app:promptEditSlot(ctx, 1)
-                    end,
-                },
-            },
-        }
-
-        if prefs.stock_layout == "quad" then
-            table.insert(rows, {
-                {
-                    text = "第3格：" .. tostring(prefs.custom_slots[2]),
-                    callback = function()
-                        app:closeSettingsDialog(ctx)
-                        app:promptEditSlot(ctx, 2)
-                    end,
-                },
-                {
-                    text = "第4格：" .. tostring(prefs.custom_slots[3]),
-                    callback = function()
-                        app:closeSettingsDialog(ctx)
-                        app:promptEditSlot(ctx, 3)
-                    end,
-                },
-            })
+        local function cyc(label, key, opts, fmt, need_fetch)
+            local v = prefs[key]
+            return {
+                text = label .. "：" .. (fmt and fmt(v) or tostring(v)),
+                callback = function()
+                    reopen(function() prefs[key] = cycleOption(opts, prefs[key]) end, need_fetch)
+                end,
+            }
+        end
+        local function tog(label, key)
+            return {
+                text = label .. "：" .. (prefs[key] and "開" or "關"),
+                callback = function()
+                    reopen(function() prefs[key] = not prefs[key] end)
+                end,
+            }
+        end
+        local function tab(n, label)
+            return {
+                text = (page == n) and ("● " .. label) or label,
+                callback = function()
+                    ctx.settings_page = n
+                    app:showSettingsDialog(ctx)
+                end,
+            }
+        end
+        local function slot_btn(i, label)
+            return {
+                text = label .. tostring(prefs.custom_slots[i]),
+                callback = function()
+                    app:closeSettingsDialog(ctx)
+                    app:promptEditSlot(ctx, i)
+                end,
+            }
         end
 
-        table.insert(rows, {
-            {
-                text = "股市更新：" .. tostring(prefs.stock_refresh_min) .. "分",
-                callback = function()
-                    updateAndReopen(function()
-                        prefs.stock_refresh_min = cycleOption(STOCK_MIN_OPTIONS, prefs.stock_refresh_min)
-                    end)
-                end,
-            },
-            {
-                text = "天氣更新：" .. tostring(prefs.weather_refresh_min) .. "分",
-                callback = function()
-                    updateAndReopen(function()
-                        prefs.weather_refresh_min = cycleOption(WEATHER_MIN_OPTIONS, prefs.weather_refresh_min)
-                    end)
-                end,
-            },
-        })
+        local pages = {}
 
-        table.insert(rows, {
-            {
-                text = "背光：" .. fl_txt,
-                callback = function()
-                    updateAndReopen(function()
-                        prefs.fl_auto_off_sec = cycleOption(FL_SEC_OPTIONS, prefs.fl_auto_off_sec)
-                        if prefs.fl_auto_off_sec == 0 then
-                            app:clearFrontlightTimer(ctx)
-                        end
-                    end)
-                end,
-            },
-            {
-                text = "亮燈亮度：" .. tostring(prefs.fl_touch_level),
-                callback = function()
-                    updateAndReopen(function()
-                        prefs.fl_touch_level = cycleOption(FL_LEVEL_OPTIONS, prefs.fl_touch_level)
-                        pcall(function()
-                            if Device:hasFrontlight() then
-                                local powerd = Device:getPowerDevice()
-                                if powerd and powerd.setIntensity then
-                                    powerd:setIntensity(prefs.fl_touch_level)
-                                end
-                            end
-                        end)
-                    end)
-                end,
-            },
-        })
+        -- 第 1 頁：外觀
+        pages[1] = {
+            { cyc("風格", "style_mode", STYLE_OPTIONS, function(v) return STYLE_SHORT[v] or v end),
+              tog("粗體", "cal_bold") },
+            { cyc("字體", "font_face", getFontOptions(), function(v)
+                  return FONT_LABELS[v] or (tostring(v):gsub("%.%w+$", "")):sub(1, 12)
+              end),
+              cyc("文字大小", "text_scale", SCALE_OPTIONS, function(v) return v .. "%" end) },
+            { cyc("年曆字級", "cal_font_size", FONT_SIZE_OPTIONS),
+              cyc("三月焦點字", "three_focus_size", THREE_FOCUS_OPTIONS) },
+            { cyc("三月其他字", "three_other_size", THREE_OTHER_OPTIONS),
+              cyc("星期樣式", "wd_style", WD_STYLE_OPTIONS, function(v) return WD_STYLE_LABELS[v] or v end) },
+            { tog("三月星期列", "show_wd_header"),
+              tog("年曆星期列", "year_wd_header") },
+            { cyc("週末底色", "wknd_bg_hex", WKND_BG_OPTIONS, function(v) return WKND_BG_NAMES[v] or formatHexByte(v) end),
+              cyc("週末字色", "wknd_fg_hex", WKND_FG_OPTIONS, function(v) return WKND_FG_NAMES[v] or formatHexByte(v) end) },
+        }
 
-        table.insert(rows, {
-            {
-                text = "刷新天氣假日",
-                callback = function()
-                    app:closeSettingsDialog(ctx)
-                    local cur_y = os.date("*t").year
-                    app:getWeatherText(ctx, true)
-                    app:getYearHolidayTable(ctx, cur_y, true)
-                    app:getYearHolidayTable(ctx, cur_y + 1, true)
-                    app:redrawCurrentView(ctx, "full", false)
-                end,
-            },
-            {
-                text = "恢復預設",
-                callback = function()
-                    updateAndReopen(function()
-                        for k, v in pairs(DEFAULT_PREFS) do
-                            if type(v) == "table" then
-                                prefs[k] = { v[1], v[2], v[3] }
-                            else
-                                prefs[k] = v
-                            end
-                        end
-                    end)
-                end,
-            },
-        })
+        -- 第 2 頁：股票
+        pages[2] = {
+            { cyc("版面", "stock_layout", { "dual", "quad" },
+                  function(v) return (v == "quad") and "四分割(4格)" or "雙分割(2格)" end, true),
+              cyc("報價更新", "stock_refresh_min", STOCK_MIN_OPTIONS, function(v) return v .. "分" end) },
+            { { text = "第1格: ^TWII (鎖定)", enabled = false, callback = function() end },
+              slot_btn(1, "第2格: ") },
+        }
+        if prefs.stock_layout == "quad" then
+            table.insert(pages[2], { slot_btn(2, "第3格: "), slot_btn(3, "第4格: ") })
+        end
 
-        table.insert(rows, {
-            {
-                text = "完成並套用 (第1格^TWII鎖定)",
-                callback = function()
-                    app:closeSettingsDialog(ctx)
-                    app:redrawCurrentView(ctx, "full", true)
-                end,
-            },
-        })
+        -- 第 3 頁：系統
+        pages[3] = {
+            { cyc("天氣更新", "weather_refresh_min", WEATHER_MIN_OPTIONS, function(v) return v .. "分" end),
+              {
+                  text = "背光：" .. ((prefs.fl_auto_off_sec > 0) and (prefs.fl_auto_off_sec .. "秒關") or "手動"),
+                  callback = function()
+                      reopen(function()
+                          prefs.fl_auto_off_sec = cycleOption(FL_SEC_OPTIONS, prefs.fl_auto_off_sec)
+                          if prefs.fl_auto_off_sec == 0 then app:clearFrontlightTimer(ctx) end
+                      end)
+                  end,
+              } },
+            { {
+                  text = "亮燈：" .. tostring(prefs.fl_touch_level),
+                  callback = function()
+                      reopen(function()
+                          prefs.fl_touch_level = cycleOption(FL_LEVEL_OPTIONS, prefs.fl_touch_level)
+                          pcall(function()
+                              if Device:hasFrontlight() then
+                                  local powerd = Device:getPowerDevice()
+                                  if powerd and powerd.setIntensity then
+                                      powerd:setIntensity(prefs.fl_touch_level)
+                                  end
+                              end
+                          end)
+                      end)
+                  end,
+              },
+              tog("觸控記錄", "touch_log") },
+            { {
+                  text = "刷新天氣假日",
+                  callback = function()
+                      ctx.prefs_dirty = false
+                      app:closeSettingsDialog(ctx)
+                      local cur_y = os.date("*t").year
+                      app:getWeatherText(ctx, true)
+                      app:getYearHolidayTable(ctx, cur_y, true)
+                      app:getYearHolidayTable(ctx, cur_y + 1, true)
+                      app:redrawCurrentView(ctx, "full", false)
+                  end,
+              },
+              {
+                  text = "恢復預設",
+                  callback = function()
+                      reopen(function()
+                          for k, v in pairs(DEFAULT_PREFS) do
+                              if type(v) == "table" then
+                                  prefs[k] = { v[1], v[2], v[3] }
+                              else
+                                  prefs[k] = v
+                              end
+                          end
+                      end, true)
+                  end,
+              } },
+        }
 
-        local dialog = ButtonDialog:new{
-            title = "實機調整設定 (自動保存)",
+        local rows = { { tab(1, "外觀"), tab(2, "股票"), tab(3, "系統") } }
+        for _, r in ipairs(pages[page]) do table.insert(rows, r) end
+        table.insert(rows, { { text = "完成並套用", callback = function() app:finishSettings(ctx) end } })
+
+        local dialog
+        dialog = ButtonDialog:new{
+            title = "設定 (自動保存)",
             title_align = "center",
             tap_close_callback = function()
-                ctx.settings_dialog = nil
+                app:onSettingsClosed(ctx)
             end,
             buttons = rows,
         }
 
+        -- 面板剛出現 0.9 秒內，忽略「點外面關閉」，避免同一次觸控的殘餘 tap 把它關掉
+        local shown_at
+        local orig_tap_close = dialog.onTapClose
+        if orig_tap_close then
+            dialog.onTapClose = function(self_, a, g)
+                if shown_at and (nowTs() - shown_at) < 0.9 then
+                    touchLog(ctx, "dialog.onTapClose", "IGNORED (too early)")
+                    return true
+                end
+                touchLog(ctx, "dialog.onTapClose", "closing")
+                return orig_tap_close(self_, a, g)
+            end
+        end
+
         ctx.settings_dialog = dialog
-        UIManager:show(dialog)
+        UIManager:scheduleIn(0.05, function()
+            if ctx.settings_dialog == dialog then
+                shown_at = nowTs()
+                ctx.settings_opened_at = shown_at
+                ctx.settings_opening_at = nil
+                UIManager:show(dialog)
+                touchLog(ctx, "dialog", "SHOWN page=" .. page)
+                ctx.settings_idle = function()
+                    ctx.settings_idle = nil
+                    if ctx.settings_dialog == dialog then
+                        touchLog(ctx, "dialog", "idle auto-close")
+                        app:finishSettings(ctx)
+                    end
+                end
+                UIManager:scheduleIn(25, ctx.settings_idle)
+            end
+        end)
     end)
 
     if not ok then
         ctx.settings_dialog = nil
+        ctx.settings_opening_at = nil
+        touchLog(ctx, "showSettingsDialog", "ERROR " .. tostring(err))
         UIManager:show(InfoMessage:new{
             text = "開啟設定失敗: " .. tostring(err),
             timeout = 4,
@@ -1200,10 +1341,10 @@ function App:buildChartWidget(points, prev_close, chart_w, chart_h, compact)
 end
 
 function App:buildStockCard(item, quote, card_w, card_h, compact)
-    local title_face  = Font:getFace("cfont", compact and 18 or 23)
-    local meta_face   = Font:getFace("cfont", compact and 13 or 15)
-    local price_face  = Font:getFace("cfont", compact and 30 or 42)
-    local change_face = Font:getFace("cfont", compact and 16 or 22)
+    local title_face  = getFace(compact and 18 or 23)
+    local meta_face   = getFace(compact and 13 or 15)
+    local price_face  = getFace(compact and 30 or 42)
+    local change_face = getFace(compact and 16 or 22)
 
     local pad = Screen:scaleBySize(compact and 10 or 14)
     local inner_w = math.max(40, card_w - pad * 2)
@@ -1362,61 +1503,21 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local btn_w = Screen:scaleBySize(84)
+    local header_h = Screen:scaleBySize(48)
+    local btn_w = Screen:scaleBySize(86)
     local grid_w = screen_w - pad_x * 2
-
-    local view = InputContainer:new{
-        dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
-        covers_fullscreen = true,
-        ges_events = {
-            HoldSettings = {
-                GestureRange:new{
-                    ges = "hold",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            TapToCalendar = {
-                GestureRange:new{
-                    ges = "tap",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            PanToCalendar = {
-                GestureRange:new{
-                    ges = "pan_release",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-        },
-    }
-
-    local top_bar = app:buildTopBar(
-        ctx, view, grid_w, btn_w, "年曆", "退出",
-        function()
-            ctx.manual_override = true
-            app:showYearCalendar(ctx, "full", false)
-        end,
-        function()
-            app:showSettingsDialog(ctx)
-        end,
-        function()
-            app:closeView(ctx, true, false)
-        end
-    )
-    local header_h = top_bar:getSize().h
 
     local updated_t = ctx.quote_updated_str or app:formatTime12(os.date("*t"))
     local footer = TextWidget:new{
         text = string.format("更新 %s | 虛線=昨收平盤 | 點畫面切年曆", updated_t),
-        face = Font:getFace("cfont", 15),
+        face = getFace(15),
         bold = true,
         max_width = grid_w - Screen:scaleBySize(8),
     }
     local footer_h = footer:getSize().h + Screen:scaleBySize(10)
 
     local main_group = VerticalGroup:new{ align = "center" }
-    table.insert(main_group, top_bar)
+    table.insert(main_group, app:buildTopBar(ctx, grid_w, header_h, btn_w, "年曆", "退出"))
     table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
 
     local is_quad = (prefs.stock_layout == "quad") and (#active_stocks >= 4)
@@ -1426,7 +1527,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         local col_gap = Screen:scaleBySize(8)
         local row_gap = Screen:scaleBySize(8)
         local card_w = math.floor((grid_w - col_gap) / 2)
-        local card_h = math.floor((avail_body_h - row_gap * 2) / 2)
+        local card_h = math.floor((avail_body_h - row_gap) / 2)
         for r = 0, 1 do
             local row_grp = HorizontalGroup:new{ align = "center" }
             for c = 0, 1 do
@@ -1461,6 +1562,41 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
 
     table.insert(main_group, footer)
 
+    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(44)
+    local left_lim = pad_x + btn_w + Screen:scaleBySize(12)
+    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(12)
+
+    local view = InputContainer:new{
+        dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
+        covers_fullscreen = true,
+        ges_events = {
+            TapTopSettings = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = left_lim, y = 0, w = math.max(40, right_lim - left_lim), h = top_hit_bottom },
+                },
+            },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = top_hit_bottom + Screen:scaleBySize(16) },
+                },
+            },
+            TapToCalendar = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanToCalendar = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+    }
     view[1] = FrameContainer:new{
         width = screen_w,
         height = screen_h,
@@ -1472,16 +1608,18 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         background = Blitbuffer.COLOR_WHITE,
         main_group,
     }
-
-    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(24)
-    local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
-    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
-
-    view.onHoldSettings = function()
-        app:showSettingsDialog(ctx)
+    view.onTapTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "TapTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
+        return true
+    end
+    view.onHoldTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "HoldTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
         return true
     end
     view.onTapToCalendar = function(_, arg, ges)
+        if app:swallowTouch(ctx, "BodyStock", arg, ges) then return true end
         app:wakeFrontlight(ctx)
         local px, py = extractTouchPos(arg, ges)
         if px and py and py <= top_hit_bottom then
@@ -1489,7 +1627,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
                 app:closeView(ctx, true, false)
                 return true
             elseif px > left_lim then
-                app:showSettingsDialog(ctx)
+                app:openSettingsDeferred(ctx)
                 return true
             end
         end
@@ -1521,7 +1659,7 @@ function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_
     local fg = Blitbuffer.COLOR_BLACK
     local border = 0
     local b_color = Blitbuffer.COLOR_BLACK
-    local c_wknd_bg = gray8(prefs.wknd_bg_hex or 0xCC)
+    local c_wknd_bg = gray8(prefs.wknd_bg_hex or 0xEE)
     local c_wknd_fg = gray8(prefs.wknd_fg_hex or 0x00)
 
     if is_today then
@@ -1532,8 +1670,7 @@ function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_
             bg = c_wknd_bg
             fg = c_wknd_fg
             if is_national_holiday then
-                border = Screen:scaleBySize(1)
-                if border < 2 then border = 2 end
+                border = 1
                 b_color = Blitbuffer.COLOR_BLACK
             end
         elseif style == "pure_black" then
@@ -1565,7 +1702,7 @@ function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_
             dimen = { w = inner_w, h = inner_h },
             TextWidget:new{
                 text = valid and text_str or "",
-                face = Font:getFace("cfont", font_size),
+                face = getFace(font_size),
                 bold = prefs.cal_bold,
                 fgcolor = fg,
             },
@@ -1589,62 +1726,23 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local btn_w = Screen:scaleBySize(84)
+    local header_h = Screen:scaleBySize(50)
+    local btn_w = Screen:scaleBySize(86)
+
     local grid_w = screen_w - pad_x * 2
-
-    local view = InputContainer:new{
-        dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
-        covers_fullscreen = true,
-        ges_events = {
-            HoldSettings = {
-                GestureRange:new{
-                    ges = "hold",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            TapYear = {
-                GestureRange:new{
-                    ges = "tap",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            PanYear = {
-                GestureRange:new{
-                    ges = "pan_release",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-        },
-    }
-
-    local top_bar = app:buildTopBar(
-        ctx, view, grid_w, btn_w, "看盤", "退出",
-        function()
-            app:showDashboard(ctx, true, "full", true, false)
-        end,
-        function()
-            app:showSettingsDialog(ctx)
-        end,
-        function()
-            app:closeView(ctx, true, false)
-        end
-    )
-    local header_h = top_bar:getSize().h
-    local header_gap = Screen:scaleBySize(6)
-
-    local grid_h = screen_h - pad_y * 2 - header_h - header_gap
+    local grid_h = screen_h - pad_y * 2 - header_h
     local col_gap = Screen:scaleBySize(12)
     local row_gap = Screen:scaleBySize(8)
     local block_w = math.floor((grid_w - col_gap * 2) / 3)
     local block_h = math.floor((grid_h - row_gap * 3) / 4)
     local title_h = Screen:scaleBySize(28)
     local day_cell_w = math.floor(block_w / 7)
-    local day_cell_h = math.floor((block_h - title_h) / 6)
+    local year_wk_h = prefs.year_wd_header and Screen:scaleBySize(16) or 0
+    local day_cell_h = math.floor((block_h - title_h - year_wk_h) / 6)
 
     local main_group = VerticalGroup:new{ align = "left" }
-    table.insert(main_group, top_bar)
-    table.insert(main_group, VerticalSpan:new{ width = header_gap })
+    table.insert(main_group, app:buildTopBar(ctx, grid_w, header_h, btn_w, "看盤", "退出"))
+    table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
 
     local month_rects = {}
     local date_font = prefs.cal_font_size or 19
@@ -1669,12 +1767,17 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                 background = is_cur_m and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
                 TextWidget:new{
                     text = string.format(" %d月", m),
-                    face = Font:getFace("cfont", 22),
+                    face = getFace(22),
                     bold = true,
                     fgcolor = is_cur_m and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
                 },
             }
             table.insert(m_box, m_title)
+
+            if prefs.year_wd_header then
+                table.insert(m_box, app:buildWeekdayRow(prefs, day_cell_w, year_wk_h, 13,
+                    gray8(prefs.wknd_fg_hex or 0x00), gray8(prefs.wknd_bg_hex or 0xFF)))
+            end
 
             local d_row = HorizontalGroup:new{ align = "center" }
             for slot = 1, 42 do
@@ -1703,7 +1806,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
             end
 
             local rx = pad_x + c * (block_w + col_gap)
-            local ry = pad_y + header_h + header_gap + r * (block_h + row_gap)
+            local ry = pad_y + header_h + r * (block_h + row_gap)
             table.insert(month_rects, {
                 month = m,
                 x = rx,
@@ -1718,6 +1821,41 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         end
     end
 
+    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(44)
+    local left_lim = pad_x + btn_w + Screen:scaleBySize(12)
+    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(12)
+
+    local view = InputContainer:new{
+        dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
+        covers_fullscreen = true,
+        ges_events = {
+            TapTopSettings = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = left_lim, y = 0, w = math.max(40, right_lim - left_lim), h = top_hit_bottom },
+                },
+            },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = top_hit_bottom + Screen:scaleBySize(16) },
+                },
+            },
+            TapYear = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanYear = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+    }
     view[1] = FrameContainer:new{
         width = screen_w,
         height = screen_h,
@@ -1730,15 +1868,18 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
         main_group,
     }
 
-    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(24)
-    local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
-    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
-
-    view.onHoldSettings = function()
-        app:showSettingsDialog(ctx)
+    view.onTapTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "TapTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
+        return true
+    end
+    view.onHoldTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "HoldTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
         return true
     end
     view.onTapYear = function(_, arg, ges)
+        if app:swallowTouch(ctx, "BodyYear", arg, ges) then return true end
         app:wakeFrontlight(ctx)
         local px, py = extractTouchPos(arg, ges)
         if px and py then
@@ -1750,7 +1891,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
                     app:closeView(ctx, true, false)
                     return true
                 else
-                    app:showSettingsDialog(ctx)
+                    app:openSettingsDeferred(ctx)
                     return true
                 end
             end
@@ -1789,61 +1930,21 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     local screen_h = Screen:getHeight()
     local pad_x = Screen:scaleBySize(10)
     local pad_y = Screen:scaleBySize(8)
-    local btn_w = Screen:scaleBySize(84)
+    local header_h = Screen:scaleBySize(50)
+    local btn_w = Screen:scaleBySize(86)
     local grid_w = screen_w - pad_x * 2
 
-    local view = InputContainer:new{
-        dimen = Geom:new{ w = screen_w, h = screen_h },
-        modal = true,
-        covers_fullscreen = true,
-        ges_events = {
-            HoldSettings = {
-                GestureRange:new{
-                    ges = "hold",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            TapThreeMonth = {
-                GestureRange:new{
-                    ges = "tap",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-            PanThreeMonth = {
-                GestureRange:new{
-                    ges = "pan_release",
-                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-                },
-            },
-        },
-    }
-
-    local top_bar = app:buildTopBar(
-        ctx, view, grid_w, btn_w, "看盤", "回年曆",
-        function()
-            app:showDashboard(ctx, true, "full", true, false)
-        end,
-        function()
-            app:showSettingsDialog(ctx)
-        end,
-        function()
-            app:showYearCalendar(ctx, "full", false)
-        end
-    )
-    local header_h = top_bar:getSize().h
-    local header_gap = Screen:scaleBySize(6)
-
     local block_gap = Screen:scaleBySize(8)
-    local avail_h = screen_h - pad_y * 2 - header_h - header_gap - Screen:scaleBySize(4)
+    local avail_h = screen_h - pad_y * 2 - header_h - Screen:scaleBySize(10)
     local block_h = math.floor((avail_h - block_gap * 2) / 3)
 
     local main_group = VerticalGroup:new{ align = "left" }
-    table.insert(main_group, top_bar)
-    table.insert(main_group, VerticalSpan:new{ width = header_gap })
+    table.insert(main_group, app:buildTopBar(ctx, grid_w, header_h, btn_w, "看盤", "回年曆"))
+    table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(6) })
 
     local focus_sz = prefs.three_focus_size or 23
     local other_sz = prefs.three_other_size or 20
-    local c_wknd_bg = gray8(prefs.wknd_bg_hex or 0xCC)
+    local c_wknd_bg = gray8(prefs.wknd_bg_hex or 0xEE)
     local c_wknd_fg = gray8(prefs.wknd_fg_hex or 0x00)
     local deltas = { -1, 0, 1 }
 
@@ -1861,7 +1962,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         local inner_w = grid_w - border * 2 - b_pad * 2
         local inner_h = block_h - border * 2 - b_pad * 2
         local m_title_h = Screen:scaleBySize(26)
-        local wk_h = Screen:scaleBySize(22)
+        local wk_h = (prefs.show_wd_header ~= false) and Screen:scaleBySize(22) or 0
         local cell_w = math.floor(inner_w / 7)
         local cell_h = math.floor((inner_h - m_title_h - wk_h) / 6)
 
@@ -1878,7 +1979,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
                 dimen = { w = cell_w * 7, h = m_title_h },
                 TextWidget:new{
                     text = string.format("%d 年 %02d 月%s", y, m, h_summary),
-                    face = Font:getFace("cfont", 19),
+                    face = getFace(19),
                     bold = true,
                     max_width = cell_w * 7 - Screen:scaleBySize(10),
                     fgcolor = is_focus and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
@@ -1887,30 +1988,9 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         }
         table.insert(m_box, m_title)
 
-        local wk_row = HorizontalGroup:new{ align = "center" }
-        for i, wn in ipairs(WDAY_ZH) do
-            local is_wknd = (i == 1 or i == 7)
-            local wk_fg = (prefs.style_mode == "classic" and is_wknd) and Blitbuffer.COLOR_GRAY
-                or ((prefs.style_mode == "high_contrast" and is_wknd) and c_wknd_fg or Blitbuffer.COLOR_BLACK)
-            local wk_bg = (prefs.style_mode == "high_contrast" and is_wknd) and c_wknd_bg or Blitbuffer.COLOR_WHITE
-            table.insert(wk_row, FrameContainer:new{
-                width = cell_w,
-                height = wk_h,
-                padding = 0,
-                bordersize = 0,
-                background = wk_bg,
-                CenterContainer:new{
-                    dimen = { w = cell_w, h = wk_h },
-                    TextWidget:new{
-                        text = wn,
-                        face = Font:getFace("cfont", 16),
-                        bold = true,
-                        fgcolor = wk_fg,
-                    },
-                },
-            })
+        if prefs.show_wd_header ~= false then
+            table.insert(m_box, app:buildWeekdayRow(prefs, cell_w, wk_h, 16, c_wknd_fg, c_wknd_bg))
         end
-        table.insert(m_box, wk_row)
 
         local d_font = is_focus and focus_sz or other_sz
         local d_row = HorizontalGroup:new{ align = "center" }
@@ -1950,6 +2030,41 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         end
     end
 
+    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(44)
+    local left_lim = pad_x + btn_w + Screen:scaleBySize(12)
+    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(12)
+
+    local view = InputContainer:new{
+        dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
+        covers_fullscreen = true,
+        ges_events = {
+            TapTopSettings = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = left_lim, y = 0, w = math.max(40, right_lim - left_lim), h = top_hit_bottom },
+                },
+            },
+            HoldTopSettings = {
+                GestureRange:new{
+                    ges = "hold",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = top_hit_bottom + Screen:scaleBySize(16) },
+                },
+            },
+            TapThreeMonth = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanThreeMonth = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
+    }
     view[1] = FrameContainer:new{
         width = screen_w,
         height = screen_h,
@@ -1962,15 +2077,18 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
         main_group,
     }
 
-    local top_hit_bottom = pad_y + header_h + Screen:scaleBySize(24)
-    local left_lim = pad_x + btn_w + Screen:scaleBySize(8)
-    local right_lim = screen_w - pad_x - btn_w - Screen:scaleBySize(8)
-
-    view.onHoldSettings = function()
-        app:showSettingsDialog(ctx)
+    view.onTapTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "TapTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
+        return true
+    end
+    view.onHoldTopSettings = function(_, arg, ges)
+        if app:swallowTouch(ctx, "HoldTop", arg, ges) then return true end
+        app:openSettingsDeferred(ctx)
         return true
     end
     view.onTapThreeMonth = function(_, arg, ges)
+        if app:swallowTouch(ctx, "BodyThree", arg, ges) then return true end
         app:wakeFrontlight(ctx)
         local px, py = extractTouchPos(arg, ges)
         if px and py and py <= top_hit_bottom then
@@ -1978,7 +2096,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
                 app:showDashboard(ctx, true, "full", true, false)
                 return true
             elseif px > left_lim and px < right_lim then
-                app:showSettingsDialog(ctx)
+                app:openSettingsDeferred(ctx)
                 return true
             end
         end
@@ -1996,7 +2114,8 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
 end
 
 function App:onTick(ctx)
-    if ctx.settings_dialog then return end
+    if ctx.settings_dialog or ctx.settings_editing then return end
+    if ctx.settings_opening_at and (nowTs() - ctx.settings_opening_at) < 2 then return end
 
     local in_market = self:isMarketHours(ctx)
     local online = self:hasWifi()
