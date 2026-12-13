@@ -91,7 +91,7 @@
 <body>
 <div id="app" onclick="handleGlobalTap(event)">
   <div class="ctrl-bar">
-    <span id="status-txt">同步 app.lua 中...</span>
+    <span id="status-txt">同步中...</span>
     <div class="ctrl-btns" onclick="event.stopPropagation()">
       <button class="ctrl-btn" id="btn-sim" onclick="toggleSimMarket()">盤中模擬:關</button>
       <button class="ctrl-btn" id="btn-stock" onclick="goStock(true)">看盤</button>
@@ -114,6 +114,9 @@ let CFG = {
     { code: "0050.TW", name: "元大台灣50" }
   ]
 };
+
+// 報價快取池（切換畫面時 0 毫秒立即渲染，背景再更新）
+const QUOTE_CACHE = {};
 
 let lastLuaText = "";
 let syncTag = "預設";
@@ -156,7 +159,6 @@ async function syncFromAppLua(forceRender = false) {
     const idle = lua.match(/IDLE_RETURN_SECONDS\s*=\s*(\d+)/);
     if (idle) CFG.idleLimitSec = parseInt(idle[1], 10);
 
-    // 修復：精準匹配 TARGET_STOCKS = { ... } 整段（包含多行子大括號），避免只抓到第一檔
     const stockBlock = lua.match(/TARGET_STOCKS\s*=\s*\{([\s\S]*?)\n\}/);
     if (stockBlock) {
       const items = [...stockBlock[1].matchAll(/code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/g)];
@@ -226,51 +228,76 @@ function openMonth(m) {
   render();
 }
 
-async function fetchQuote(symbol) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
+function getFallbackQuote(symbol) {
+  if (QUOTE_CACHE[symbol]) return QUOTE_CACHE[symbol];
+  const isIdx = symbol === "^TWII";
+  const prev = isIdx ? 22850.00 : 192.50;
+  const pts = isIdx
+    ? [22880, 22910, 22890, 22940, 22995, 22960, 23025]
+    : [192.8, 193.2, 193.0, 193.6, 194.1, 193.9, 194.45];
+  const price = pts[pts.length - 1];
+  const diff = price - prev;
+  return {
+    price: price.toFixed(2),
+    diff,
+    change: `+${diff.toFixed(2)} (+${((diff / prev) * 100).toFixed(2)}%)`,
+    prev,
+    points: pts,
+    isLive: false
+  };
+}
+
+function parseYahooPayload(data) {
+  const result = data.chart.result[0];
+  const meta = result.meta;
+  const price = meta.regularMarketPrice;
+  const prev = meta.chartPreviousClose;
+  const diff = price - prev;
+  const pct = (diff / prev) * 100;
+  const closes = (result.indicators.quote[0].close || []).filter(v => typeof v === "number");
+  return {
+    price: price.toFixed(2),
+    diff,
+    change: `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`,
+    prev,
+    points: closes.length > 1 ? closes : [prev, price],
+    isLive: true
+  };
+}
+
+// 雙代理競速 + 2 秒快速超時，避免卡頓
+async function fetchQuoteFast(symbol) {
+  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=5m&range=1d&_=${Date.now()}`;
+  const encoded = encodeURIComponent(yahooUrl);
+
+  const tryProxy1 = async () => {
+    const res = await fetch(`https://api.allorigins.win/raw?url=${encoded}`);
+    if (!res.ok) throw new Error("p1");
+    return parseYahooPayload(await res.json());
+  };
+
+  const tryProxy2 = async () => {
+    const res = await fetch(`https://corsproxy.io/?${encoded}`);
+    if (!res.ok) throw new Error("p2");
+    return parseYahooPayload(await res.json());
+  };
+
+  const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000));
+
   try {
-    const target = encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=5m&range=1d`);
-    const res = await fetch(`https://api.allorigins.win/get?url=${target}`, { signal: controller.signal });
-    clearTimeout(timer);
-    const wrapper = await res.json();
-    const data = JSON.parse(wrapper.contents);
-    const result = data.chart.result[0];
-    const meta = result.meta;
-    const price = meta.regularMarketPrice;
-    const prev = meta.chartPreviousClose;
-    const diff = price - prev;
-    const pct = (diff / prev) * 100;
-    const closes = (result.indicators.quote[0].close || []).filter(v => typeof v === "number");
-    return {
-      price: price.toFixed(2),
-      diff,
-      change: `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`,
-      prev,
-      points: closes.length > 1 ? closes : [prev, price]
-    };
+    const fresh = await Promise.race([Promise.any([tryProxy1(), tryProxy2()]), timeoutPromise]);
+    QUOTE_CACHE[symbol] = fresh;
+    return fresh;
   } catch (e) {
-    clearTimeout(timer);
-    const isIdx = symbol === "^TWII";
-    const prev = isIdx ? 22850.00 : 192.50;
-    const pts = isIdx
-      ? [22880, 22910, 22890, 22940, 22995, 22960, 23025]
-      : [192.8, 193.2, 193.0, 193.6, 194.1, 193.9, 194.45];
-    const price = pts[pts.length - 1];
-    const diff = price - prev;
-    return {
-      price: price.toFixed(2),
-      diff,
-      change: `+${diff.toFixed(2)} (+${((diff / prev) * 100).toFixed(2)}%)`,
-      prev,
-      points: pts
-    };
+    return getFallbackQuote(symbol);
   }
 }
 
 function drawChart(canvas, points, prev) {
+  if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   const ctx = canvas.getContext("2d");
@@ -307,33 +334,48 @@ function drawChart(canvas, points, prev) {
   ctx.stroke();
 }
 
-async function renderStockView(root) {
-  root.innerHTML = `<div class="stock-wrap" id="sw"></div>`;
-  const sw = document.getElementById("sw");
-  for (let i = 0; i < CFG.stocks.length; i++) {
-    const s = CFG.stocks[i];
-    const q = await fetchQuote(s.code);
+function paintStockCards(root, quotesList, statusNote) {
+  let html = `<div class="stock-wrap" id="sw">`;
+  CFG.stocks.forEach((s, i) => {
+    const q = quotesList[i];
     const isUp = q.diff >= 0;
-    const card = document.createElement("div");
-    card.className = "stock-card";
-    card.innerHTML = `
-      <div class="s-header">
-        <span class="s-name">${s.name}</span>
-        <span class="s-code">${s.code.replace(".TW", "")}</span>
-      </div>
-      <div class="s-main">
-        <span class="s-price">${q.price}</span>
-        <span class="s-badge ${isUp ? "up" : "down"}">${isUp ? "▲" : "▼"} ${q.change}</span>
-      </div>
-      <div class="chart-box"><canvas id="cv-${i}"></canvas></div>
-    `;
-    sw.appendChild(card);
-    requestAnimationFrame(() => drawChart(document.getElementById(`cv-${i}`), q.points, q.prev));
+    html += `
+      <div class="stock-card">
+        <div class="s-header">
+          <span class="s-name">${s.name}</span>
+          <span class="s-code">${s.code.replace(".TW", "")}</span>
+        </div>
+        <div class="s-main">
+          <span class="s-price">${q.price}</span>
+          <span class="s-badge ${isUp ? "up" : "down"}">${isUp ? "▲" : "▼"} ${q.change}</span>
+        </div>
+        <div class="chart-box"><canvas id="cv-${i}"></canvas></div>
+      </div>`;
+  });
+  html += `<div class="stock-hint">${statusNote}</div></div>`;
+  root.innerHTML = html;
+
+  requestAnimationFrame(() => {
+    quotesList.forEach((q, i) => drawChart(document.getElementById(`cv-${i}`), q.points, q.prev));
+  });
+}
+
+async function renderStockView(root) {
+  // 1. 0 毫秒立即用快取畫出畫面，絕不讓畫面空白等待
+  const cachedList = CFG.stocks.map(s => getFallbackQuote(s.code));
+  paintStockCards(root, cachedList, "即時報價更新中... | 輕點螢幕任一處切至年曆");
+
+  // 2. 兩檔股票同時併發抓取最新數據（最多 2 秒）
+  const freshList = await Promise.all(CFG.stocks.map(s => fetchQuoteFast(s.code)));
+
+  // 若使用者還沒點去年曆，就地刷新最新數字與線圖
+  if (currentView === "stock") {
+    const anyLive = freshList.some(q => q.isLive);
+    const note = anyLive
+      ? "即時報價已更新 | 虛線為昨收平盤 | 輕點螢幕切至年曆"
+      : "顯示快取/模擬線圖 | 虛線為昨收平盤 | 輕點螢幕切至年曆";
+    paintStockCards(root, freshList, note);
   }
-  const hint = document.createElement("div");
-  hint.className = "stock-hint";
-  hint.textContent = "輕點螢幕任一處切換至年曆（虛線為昨收平盤）";
-  sw.appendChild(hint);
 }
 
 function renderYearView(root) {
@@ -413,9 +455,11 @@ function render() {
 }
 
 (async function init() {
-  await syncFromAppLua(false);
+  // 先立即渲染預設畫面，背景再同步 app.lua，啟動 0 延遲
   lastMarketState = isMarketHours();
   render();
+  syncFromAppLua(true);
+
   setInterval(() => {
     const inMkt = isMarketHours();
     if (lastMarketState === true && inMkt === false) {
