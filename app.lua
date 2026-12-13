@@ -11,7 +11,8 @@ local GestureRange = require("ui/gesturerange")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
 local Blitbuffer = require("ffi/blitbuffer")
-local Screen = require("device").screen
+local Device = require("device")
+local Screen = Device.screen
 local UIManager = require("ui/uimanager")
 local https = require("ssl.https")
 local ltn12 = require("ltn12")
@@ -22,7 +23,12 @@ local App = {}
 local OPEN_HOUR, OPEN_MIN   = 9, 0
 local CLOSE_HOUR, CLOSE_MIN = 13, 30
 local WEEKDAYS_ONLY         = true
-local IDLE_RETURN_SECONDS   = 120
+local IDLE_RETURN_SECONDS   = 120   -- 盤中看年/月曆閒置幾秒自動回看盤
+
+local FL_AUTO_OFF_ENABLED   = true  -- 背光無觸碰自動關閉
+local FL_AUTO_OFF_SECONDS   = 30    -- 觸碰後亮燈秒數（時間到自動熄滅）
+local FL_TOUCH_LEVEL        = 10    -- 觸碰喚醒時的保底亮度 (Kindle Voyage: 1~24)
+local KEEP_AWAKE_FOREVER    = true  -- 看板顯示期間永遠不休眠
 
 local TARGET_STOCKS = {
     { code = "^TWII",   name = "加權指數" },
@@ -52,6 +58,72 @@ function App:isMarketHours()
     local open_mins  = OPEN_HOUR * 60 + OPEN_MIN
     local close_mins = CLOSE_HOUR * 60 + CLOSE_MIN
     return cur_mins >= open_mins and cur_mins < close_mins
+end
+
+function App:setKeepAwake(ctx, enable)
+    if not KEEP_AWAKE_FOREVER then return end
+    if ctx.keep_awake_state == enable then return end
+    ctx.keep_awake_state = enable
+    if enable then
+        os.execute("lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1")
+        if G_reader_settings and not ctx.koreader_sleep_disabled then
+            ctx.koreader_sleep_disabled = true
+            G_reader_settings:saveSetting("auto_suspend_timeout_seconds", -1)
+            G_reader_settings:saveSetting("auto_standby_timeout_seconds", -1)
+            G_reader_settings:flush()
+        end
+    else
+        os.execute("lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1")
+    end
+end
+
+function App:clearFrontlightTimer(ctx)
+    if ctx.fl_off_task then
+        UIManager:unschedule(ctx.fl_off_task)
+        ctx.fl_off_task = nil
+    end
+end
+
+function App:turnOffFrontlightNow()
+    if not FL_AUTO_OFF_ENABLED then return end
+    pcall(function()
+        if Device:hasFrontlight() then
+            local powerd = Device:getPowerDevice()
+            if powerd then
+                powerd:turnOffFrontlight()
+            end
+        end
+    end)
+end
+
+function App:wakeFrontlight(ctx)
+    if not FL_AUTO_OFF_ENABLED then return end
+    self:clearFrontlightTimer(ctx)
+    local app = self
+    pcall(function()
+        if Device:hasFrontlight() then
+            local powerd = Device:getPowerDevice()
+            if powerd then
+                if powerd:isFrontlightOff() then
+                    powerd:turnOnFrontlight()
+                end
+                if powerd:frontlightIntensity() <= 0 then
+                    powerd:setIntensity(FL_TOUCH_LEVEL)
+                end
+            end
+        end
+    end)
+    ctx.fl_off_task = function()
+        ctx.fl_off_task = nil
+        app:turnOffFrontlightNow()
+    end
+    UIManager:scheduleIn(FL_AUTO_OFF_SECONDS, ctx.fl_off_task)
+end
+
+function App:ensureFrontlightOffIfIdle(ctx)
+    if FL_AUTO_OFF_ENABLED and not ctx.fl_off_task then
+        self:turnOffFrontlightNow()
+    end
 end
 
 function App:clearIdleTimer(ctx)
@@ -248,6 +320,8 @@ function App:closeView(ctx, is_manual)
     self:clearIdleTimer(ctx)
     if is_manual then
         ctx.manual_override = true
+        self:clearFrontlightTimer(ctx)
+        self:setKeepAwake(ctx, false)
     end
     if ctx.refresh_task then
         UIManager:unschedule(ctx.refresh_task)
@@ -263,6 +337,7 @@ end
 function App:showDashboard(ctx, is_manual)
     local app = self
     app:closeView(ctx, false)
+    app:setKeepAwake(ctx, true)
     ctx.current_mode = "stock"
     ctx.manual_override = is_manual and true or false
 
@@ -316,6 +391,7 @@ function App:showDashboard(ctx, is_manual)
         },
     }
     view.onTapToCalendar = function(_, arg, ges)
+        app:wakeFrontlight(ctx)
         ctx.manual_override = true
         app:showYearCalendar(ctx)
         return true
@@ -324,6 +400,7 @@ function App:showDashboard(ctx, is_manual)
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
+    app:ensureFrontlightOffIfIdle(ctx)
 
     ctx.refresh_task = function()
         if ctx.current_mode == "stock" and ctx.screen_widget then
@@ -336,6 +413,7 @@ end
 function App:showYearCalendar(ctx)
     local app = self
     app:closeView(ctx, false)
+    app:setKeepAwake(ctx, true)
     ctx.current_mode = "year_cal"
     ctx.cal_rendered_date = os.date("%Y-%m-%d")
 
@@ -525,12 +603,11 @@ function App:showYearCalendar(ctx)
         main_group,
     }
 
-    -- 關鍵修正：KOReader 傳入 (self, arg, ges)，以 ges or arg 取得點擊座標
     view.onTapYear = function(_, arg, ges)
+        app:wakeFrontlight(ctx)
         local ev = ges or arg
         local pos = ev and ev.pos
         if pos and pos.x and pos.y then
-            -- 頂部工具列
             if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
                 if pos.x <= (pad_x + btn_w + Screen:scaleBySize(24)) then
                     app:showDashboard(ctx, true)
@@ -540,7 +617,6 @@ function App:showYearCalendar(ctx)
                     return true
                 end
             end
-            -- 下方 12 個月份區塊（純座標範圍比對）
             for _, mr in ipairs(month_rects) do
                 if pos.x >= mr.x and pos.x <= (mr.x + mr.w) and pos.y >= mr.y and pos.y <= (mr.y + mr.h) then
                     app:showMonthCalendar(ctx, year, mr.month)
@@ -555,12 +631,14 @@ function App:showYearCalendar(ctx)
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
+    app:ensureFrontlightOffIfIdle(ctx)
     app:resetIdleTimer(ctx)
 end
 
 function App:showMonthCalendar(ctx, year, month)
     local app = self
     app:closeView(ctx, false)
+    app:setKeepAwake(ctx, true)
     ctx.current_mode = "month_cal"
 
     local now = os.date("*t")
@@ -662,6 +740,7 @@ function App:showMonthCalendar(ctx, year, month)
         },
     }
     view.onTapBack = function(_, arg, ges)
+        app:wakeFrontlight(ctx)
         app:showYearCalendar(ctx)
         return true
     end
@@ -669,6 +748,7 @@ function App:showMonthCalendar(ctx, year, month)
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
+    app:ensureFrontlightOffIfIdle(ctx)
     app:resetIdleTimer(ctx)
 end
 
