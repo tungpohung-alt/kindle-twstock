@@ -63,12 +63,13 @@ end
 
 function App:resetIdleTimer(ctx)
     self:clearIdleTimer(ctx)
-    if self:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+    local app = self
+    if app:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
         ctx.idle_task = function()
             ctx.idle_task = nil
-            if self:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
+            if app:isMarketHours() and (ctx.current_mode == "year_cal" or ctx.current_mode == "month_cal") then
                 ctx.manual_override = false
-                self:showDashboard(ctx)
+                app:showDashboard(ctx, false)
             end
         end
         UIManager:scheduleIn(IDLE_RETURN_SECONDS, ctx.idle_task)
@@ -259,10 +260,11 @@ function App:closeView(ctx, is_manual)
     ctx.current_mode = nil
 end
 
-function App:showDashboard(ctx)
-    self:closeView(ctx, false)
+function App:showDashboard(ctx, is_manual)
+    local app = self
+    app:closeView(ctx, false)
     ctx.current_mode = "stock"
-    ctx.manual_override = false
+    ctx.manual_override = is_manual and true or false
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -272,8 +274,8 @@ function App:showDashboard(ctx)
     local main_group = VerticalGroup:new{ align = "center" }
 
     for _, item in ipairs(TARGET_STOCKS) do
-        local quote = self:fetchQuoteWithChart(item.code)
-        table.insert(main_group, self:buildStockCard(item, quote, card_w, card_h))
+        local quote = app:fetchQuoteWithChart(item.code)
+        table.insert(main_group, app:buildStockCard(item, quote, card_w, card_h))
         table.insert(main_group, VerticalSpan:new{ width = Screen:scaleBySize(10) })
     end
 
@@ -285,7 +287,22 @@ function App:showDashboard(ctx)
 
     local view = InputContainer:new{
         dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
         covers_fullscreen = true,
+        ges_events = {
+            TapToCalendar = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanToCalendar = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
     }
     view[1] = FrameContainer:new{
         width = screen_w,
@@ -298,23 +315,9 @@ function App:showDashboard(ctx)
             main_group,
         },
     }
-    view.ges_events = {
-        TapToCalendar = {
-            GestureRange:new{
-                ges = "tap",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-        PanToCalendar = {
-            GestureRange:new{
-                ges = "pan_release",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-    }
-    view.onTapToCalendar = function()
+    view.onTapToCalendar = function(_, arg, ges)
         ctx.manual_override = true
-        self:showYearCalendar(ctx)
+        app:showYearCalendar(ctx)
         return true
     end
     view.onPanToCalendar = view.onTapToCalendar
@@ -324,21 +327,21 @@ function App:showDashboard(ctx)
 
     ctx.refresh_task = function()
         if ctx.current_mode == "stock" and ctx.screen_widget then
-            self:showDashboard(ctx)
+            app:showDashboard(ctx, ctx.manual_override)
         end
     end
     UIManager:scheduleIn(300, ctx.refresh_task)
 end
 
--- 極限滿版無邊框 12 個月年曆（貼齊左上角座標系統，確保觸控 100% 精準）
 function App:showYearCalendar(ctx)
-    self:closeView(ctx, false)
+    local app = self
+    app:closeView(ctx, false)
     ctx.current_mode = "year_cal"
     ctx.cal_rendered_date = os.date("%Y-%m-%d")
 
     local now = os.date("*t")
     local year, cur_month, today = now.year, now.month, now.day
-    local in_market = self:isMarketHours()
+    local in_market = app:isMarketHours()
 
     local screen_w = Screen:getWidth()
     local screen_h = Screen:getHeight()
@@ -358,7 +361,6 @@ function App:showYearCalendar(ctx)
 
     local main_group = VerticalGroup:new{ align = "left" }
 
-    -- 頂部可點擊工具列：[看盤] | 2026 今日 12/13 | [退出]
     local btn_w = Screen:scaleBySize(110)
     local mid_w = grid_w - btn_w * 2
 
@@ -480,7 +482,10 @@ function App:showYearCalendar(ctx)
             local ry = pad_y + header_h + r * (block_h + row_gap)
             table.insert(month_rects, {
                 month = m,
-                geom = Geom:new{ x = rx, y = ry, w = block_w, h = block_h },
+                x = rx,
+                y = ry,
+                w = block_w,
+                h = block_h,
             })
         end
         table.insert(main_group, m_row)
@@ -491,9 +496,23 @@ function App:showYearCalendar(ctx)
 
     local view = InputContainer:new{
         dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
         covers_fullscreen = true,
+        ges_events = {
+            TapYear = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanYear = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
     }
-    -- 貼齊左上角，不經過 CenterContainer 偏移
     view[1] = FrameContainer:new{
         width = screen_w,
         height = screen_h,
@@ -506,63 +525,48 @@ function App:showYearCalendar(ctx)
         main_group,
     }
 
-    view.ges_events = {
-        TapYear = {
-            GestureRange:new{
-                ges = "tap",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-        PanYear = {
-            GestureRange:new{
-                ges = "pan_release",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-    }
-    view.onTapYear = function(_, ges)
-        local pos = ges and ges.pos
-        if pos then
-            -- 點擊頂部列
-            if pos.y <= pad_y + header_h + Screen:scaleBySize(10) then
-                if pos.x <= pad_x + btn_w + Screen:scaleBySize(20) then
-                    -- 左上角「看盤」按鈕
-                    ctx.manual_override = true
-                    self:showDashboard(ctx)
+    -- 關鍵修正：KOReader 傳入 (self, arg, ges)，以 ges or arg 取得點擊座標
+    view.onTapYear = function(_, arg, ges)
+        local ev = ges or arg
+        local pos = ev and ev.pos
+        if pos and pos.x and pos.y then
+            -- 頂部工具列
+            if pos.y <= (pad_y + header_h + Screen:scaleBySize(14)) then
+                if pos.x <= (pad_x + btn_w + Screen:scaleBySize(24)) then
+                    app:showDashboard(ctx, true)
                     return true
-                elseif pos.x >= screen_w - pad_x - btn_w - Screen:scaleBySize(20) then
-                    -- 右上角「退出」按鈕
-                    self:closeView(ctx, true)
+                elseif pos.x >= (screen_w - pad_x - btn_w - Screen:scaleBySize(24)) then
+                    app:closeView(ctx, true)
                     return true
                 end
             end
-            -- 點擊下方 12 個月份區塊
+            -- 下方 12 個月份區塊（純座標範圍比對）
             for _, mr in ipairs(month_rects) do
-                if mr.geom:contains(pos) then
-                    self:showMonthCalendar(ctx, year, mr.month)
+                if pos.x >= mr.x and pos.x <= (mr.x + mr.w) and pos.y >= mr.y and pos.y <= (mr.y + mr.h) then
+                    app:showMonthCalendar(ctx, year, mr.month)
                     return true
                 end
             end
         end
-        self:resetIdleTimer(ctx)
+        app:resetIdleTimer(ctx)
         return true
     end
     view.onPanYear = view.onTapYear
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
-    self:resetIdleTimer(ctx)
+    app:resetIdleTimer(ctx)
 end
 
--- 單月超大字體月曆（輕點任意處退回年曆）
 function App:showMonthCalendar(ctx, year, month)
-    self:closeView(ctx, false)
+    local app = self
+    app:closeView(ctx, false)
     ctx.current_mode = "month_cal"
 
     local now = os.date("*t")
     local is_cur_ym = (now.year == year and now.month == month)
     local today = now.day
-    local in_market = self:isMarketHours()
+    local in_market = app:isMarketHours()
 
     local first_wday = os.date("*t", os.time{ year = year, month = month, day = 1 }).wday
     local ny = (month == 12) and (year + 1) or year
@@ -629,7 +633,22 @@ function App:showMonthCalendar(ctx, year, month)
 
     local view = InputContainer:new{
         dimen = Geom:new{ w = screen_w, h = screen_h },
+        modal = true,
         covers_fullscreen = true,
+        ges_events = {
+            TapBack = {
+                GestureRange:new{
+                    ges = "tap",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+            PanBack = {
+                GestureRange:new{
+                    ges = "pan_release",
+                    range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
+                },
+            },
+        },
     }
     view[1] = FrameContainer:new{
         width = screen_w,
@@ -642,29 +661,15 @@ function App:showMonthCalendar(ctx, year, month)
             main_group,
         },
     }
-    view.ges_events = {
-        TapBack = {
-            GestureRange:new{
-                ges = "tap",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-        PanBack = {
-            GestureRange:new{
-                ges = "pan_release",
-                range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h },
-            },
-        },
-    }
-    view.onTapBack = function()
-        self:showYearCalendar(ctx)
+    view.onTapBack = function(_, arg, ges)
+        app:showYearCalendar(ctx)
         return true
     end
     view.onPanBack = view.onTapBack
 
     ctx.screen_widget = view
     UIManager:show(ctx.screen_widget, "full")
-    self:resetIdleTimer(ctx)
+    app:resetIdleTimer(ctx)
 end
 
 function App:onTick(ctx)
@@ -679,7 +684,7 @@ function App:onTick(ctx)
 
     if in_market then
         if not ctx.manual_override and ctx.current_mode ~= "stock" then
-            self:showDashboard(ctx)
+            self:showDashboard(ctx, false)
         end
     else
         if not ctx.manual_override and ctx.current_mode ~= "year_cal" and ctx.current_mode ~= "month_cal" then
