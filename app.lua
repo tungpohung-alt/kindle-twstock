@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.10.2 (Kindle Voyage / KOReader 精簡自訂排程版)
+-- twstock.koplugin | v1.10.3 (Kindle Voyage / KOReader 精簡自訂排程版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -29,7 +29,7 @@ local ok_sock, socket = pcall(require, "socket")
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.10.2"
+local APP_VERSION = "v1.10.3"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -248,7 +248,7 @@ end
 local function gray8(val)
     local v = math.max(0, math.min(255, math.floor(val or 0)))
     local cached = GRAY8_CACHE[v]
-    if cached ~= nil then return cached end
+    if cached then return cached end
     local c
     if Blitbuffer.Color8 then
         local ok, res = pcall(Blitbuffer.Color8, v)
@@ -391,6 +391,7 @@ function App:applyTextPrefs(prefs)
 end
 
 function App:loadPrefs(ctx)
+    if not ctx then return DEFAULT_PREFS end
     if ctx.prefs then return ctx.prefs end
     local prefs = {}
     for k, v in pairs(DEFAULT_PREFS) do
