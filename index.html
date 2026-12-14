@@ -12,6 +12,7 @@
     --wknd-fg: #000000;
     --cal-weight: 900;
     --text-scale: 1;
+    --top-scale: 1;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -26,22 +27,25 @@
   .eink-flash { animation: flash 0.22s ease; }
   @keyframes flash { 0% { filter: invert(1); } 100% { filter: invert(0); } }
 
-  /* 統一頂部狀態列：左按鈕 | 中央日期時間+天氣(點擊開啟設定) | 右按鈕 */
+  /* 統一頂部狀態列：支援按鈕開關、字級與畫面正中對齊 */
   .top-bar {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 6px; height: 36px; flex-shrink: 0; margin-bottom: 6px;
+    gap: 6px; min-height: 36px; flex-shrink: 0; margin-bottom: 6px;
   }
   .nav-btn {
-    min-width: 58px; height: 34px; border: 2px solid #000; background: #fff; color: #000;
+    min-width: 58px; width: 58px; height: 34px; border: 2px solid #000; background: #fff; color: #000;
     font-size: 14px; font-weight: 900; border-radius: 4px; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; padding: 0 8px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; padding: 0 6px; flex-shrink: 0;
   }
   .nav-btn:active { background: #000; color: #fff; }
+  .nav-spacer { width: 58px; height: 34px; flex-shrink: 0; }
   .top-center {
-    flex: 1; height: 34px; display: flex; align-items: center; justify-content: center;
-    font-size: calc(13px * var(--text-scale)); font-weight: 900; text-align: center;
+    flex: 1; min-height: 34px; display: flex; align-items: center;
+    font-size: calc(14px * var(--top-scale)); font-weight: 900;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
   }
+  .top-center.true-center { justify-content: center; text-align: center; }
+  .top-center.fill-center { justify-content: center; text-align: center; }
 
   /* 看盤視圖：雙分割 / 四分割 */
   .stock-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; cursor: pointer; }
@@ -50,28 +54,28 @@
     display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 7px;
   }
   .stock-card {
-    flex: 1; border: 3px solid #000; border-radius: 10px; padding: 9px 11px;
+    flex: 1; border: 3px solid #000; border-radius: 10px; padding: 8px 10px;
     display: flex; flex-direction: column; justify-content: space-between; min-height: 0; background: #fff;
   }
-  .stock-grid.quad .stock-card { border-width: 2px; border-radius: 8px; padding: 7px 8px; }
+  .stock-grid.quad .stock-card { border-width: 2px; border-radius: 8px; padding: 6px 8px; }
   .s-header { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
-  .s-name { font-size: calc(19px * var(--text-scale)); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s-name { font-size: calc(18px * var(--text-scale)); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .s-meta { font-size: calc(11px * var(--text-scale)); font-weight: 800; color: #222; white-space: nowrap; }
-  .stock-grid.quad .s-name { font-size: calc(15px * var(--text-scale)); }
+  .stock-grid.quad .s-name { font-size: calc(14px * var(--text-scale)); }
   .stock-grid.quad .s-meta { font-size: calc(10px * var(--text-scale)); }
 
   .s-main { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin: 2px 0; }
-  .s-price { font-size: calc(32px * var(--text-scale)); font-weight: 900; letter-spacing: -0.8px; }
+  .s-price { font-size: calc(30px * var(--text-scale)); font-weight: 900; letter-spacing: -0.8px; }
   .s-badge {
-    font-size: calc(16px * var(--text-scale)); font-weight: 900; padding: 3px 8px;
+    font-size: calc(15px * var(--text-scale)); font-weight: 900; padding: 2px 8px;
     border: 2px solid #000; border-radius: 6px; white-space: nowrap;
   }
-  .stock-grid.quad .s-price { font-size: calc(22px * var(--text-scale)); }
-  .stock-grid.quad .s-badge { font-size: calc(12px * var(--text-scale)); padding: 2px 5px; }
+  .stock-grid.quad .s-price { font-size: calc(21px * var(--text-scale)); }
+  .stock-grid.quad .s-badge { font-size: calc(11px * var(--text-scale)); padding: 2px 5px; }
   .s-badge.up { background: #000; color: #fff; }
   .s-badge.down { background: #fff; color: #000; }
 
-  .chart-box { flex: 1; width: 100%; min-height: 58px; position: relative; }
+  .chart-box { flex: 1; width: 100%; min-height: 68px; position: relative; }
   canvas { width: 100%; height: 100%; display: block; }
   .stock-hint {
     text-align: center; font-size: 11px; font-weight: 800; color: #111;
@@ -134,29 +138,32 @@
     font-size: calc(16px * var(--text-scale)); font-weight: var(--cal-weight); line-height: 1;
   }
   .tm-card.focus .tm-day { font-size: calc(19px * var(--text-scale)); }
-  .tm-day.rest { background: var(--wknd-bg); color: var(--wknd-fg); }
+  .tm-day.rest { background: var(--wknd-bg); color: var(--wknd_fg); }
   .tm-day.holiday { outline: 1px solid #000; outline-offset: -1px; }
   .style-pure .tm-day.rest { background: #fff; color: #000; outline: 1px solid #666; outline-offset: -1px; }
   .style-pure .tm-day.holiday { outline: 2px solid #000; outline-offset: -2px; }
   .style-classic .tm-day.rest { background: #fff; color: #777; font-weight: 600; }
   .tm-day.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
 
-  /* 設定面板（對齊 app.lua 三頁式按鈕對話框） */
+  /* 五分頁設定面板（對齊 app.lua v1.10.6） */
   .modal-mask {
     position: fixed; inset: 0; background: rgba(0,0,0,0.45);
-    display: none; align-items: center; justify-content: center; padding: 14px; z-index: 99;
+    display: none; align-items: center; justify-content: center; padding: 12px; z-index: 99;
   }
   .modal-mask.show { display: flex; }
   .modal-box {
-    width: 100%; max-width: 420px; background: #fff; border: 3px solid #000;
-    border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 7px;
+    width: 100%; max-width: 440px; max-height: 92vh; overflow-y: auto;
+    background: #fff; border: 3px solid #000; border-radius: 10px;
+    padding: 9px; display: flex; flex-direction: column; gap: 6px;
   }
-  .modal-head { text-align: center; font-size: 16px; font-weight: 900; padding-bottom: 4px; border-bottom: 2px solid #000; }
-  .tab-row, .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .tab-row { grid-template-columns: 1fr 1fr 1fr; }
+  .modal-head { text-align: center; font-size: 15px; font-weight: 900; padding-bottom: 4px; border-bottom: 2px solid #000; }
+  .tab-row-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .btn-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
   .dlg-btn {
     border: 2px solid #000; background: #fff; color: #000; border-radius: 6px;
-    padding: 8px 6px; font-size: 13px; font-weight: 800; text-align: center; cursor: pointer;
+    padding: 7px 5px; font-size: 12.5px; font-weight: 800; text-align: center; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .dlg-btn.active, .dlg-btn.primary { background: #000; color: #fff; }
   .dlg-btn.disabled { opacity: 0.55; cursor: default; }
@@ -165,31 +172,41 @@
 </head>
 <body>
 <div id="app">
-  <div class="top-bar">
-    <button class="nav-btn" id="btn-left" onclick="handleLeftBtn()">看盤</button>
-    <div class="top-center" id="top-center" onclick="openSettings()" title="點擊開啟設定">同步中...</div>
-    <button class="nav-btn" id="btn-right" onclick="handleRightBtn()">退出</button>
-  </div>
+  <div class="top-bar" id="top-bar"></div>
   <div id="view-root" style="flex:1; display:flex; flex-direction:column; min-height:0;"></div>
 </div>
 
-<!-- 同步 app.lua 的三頁式實機設定面板 -->
+<!-- 五分頁設定面板（頂列 / 日曆 / 看盤 / 排程 / 系統） -->
 <div class="modal-mask" id="settings-mask" onclick="closeSettings(true)">
   <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-head" id="dlg-title">設定 (自動保存並同步 app.lua)</div>
-    <div class="tab-row">
-      <button class="dlg-btn" id="tab-1" onclick="switchTab(1)">外觀</button>
-      <button class="dlg-btn" id="tab-2" onclick="switchTab(2)">股票</button>
-      <button class="dlg-btn" id="tab-3" onclick="switchTab(3)">系統</button>
+    <div class="modal-head" id="dlg-title">設定 (自動同步 app.lua)</div>
+    <div class="tab-row-5">
+      <button class="dlg-btn" id="tab-1" onclick="switchTab(1)">頂列</button>
+      <button class="dlg-btn" id="tab-2" onclick="switchTab(2)">日曆</button>
+      <button class="dlg-btn" id="tab-3" onclick="switchTab(3)">看盤</button>
+      <button class="dlg-btn" id="tab-4" onclick="switchTab(4)">排程</button>
+      <button class="dlg-btn" id="tab-5" onclick="switchTab(5)">系統</button>
     </div>
     <div id="dlg-body" style="display:flex; flex-direction:column; gap:6px;"></div>
+    <div class="btn-row-3">
+      <button class="dlg-btn" onclick="quickSwitchMode('stock')">切到看盤</button>
+      <button class="dlg-btn" onclick="quickSwitchMode('year')">切到年曆</button>
+      <button class="dlg-btn" onclick="quickSwitchMode('three')">切到月曆</button>
+    </div>
     <button class="dlg-btn primary" onclick="closeSettings(true)">完成並套用</button>
     <div class="modal-sub" id="sync-detail">尚未同步</div>
   </div>
 </div>
 
+<!-- 22 縣市快選面板 -->
+<div class="modal-mask" id="loc-mask" onclick="closeLocPicker()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="modal-head" id="loc-title">選擇天氣縣市</div>
+    <div id="loc-body" style="display:flex; flex-direction:column; gap:5px;"></div>
+  </div>
+</div>
+
 <script>
-// 同時支援 GitHub Pages 同網域相對路徑與 raw.githubusercontent.com 備援
 const APP_LUA_URLS = [
   "./app.lua",
   "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/app.lua"
@@ -200,8 +217,8 @@ let CFG = {
   closeMins: 13 * 60 + 30,
   weekdaysOnly: true,
   idleLimitSec: 120,
-  lat: 22.6468,
-  lon: 120.3323,
+  lat: 22.6273,
+  lon: 120.3125,
   fixedCode: "^TWII",
   fixedName: "加權指數",
 };
@@ -212,9 +229,42 @@ const DEFAULT_PREFS = {
   text_scale: 100,
   wknd_fg_hex: 0x00,
   wknd_bg_hex: 0xDD,
+  top_show_date: true,
+  top_show_wday: true,
+  top_show_time: true,
+  top_show_left: true,
+  top_show_exit: false,
+  top_font_size: 19,
+  top_align: "true_center",
+  top_show_loc: false,
+  wx_city: "高雄市",
+  wx_dist: "苓雅區",
+  wx_lat: 22.6273,
+  wx_lon: 120.3125,
+  wx_temp_mode: "now",
+  wx_show_sky: true,
+  wx_show_humidity: false,
+  wx_show_rain: true,
   stock_layout: "dual",
   custom_slots: ["0050.TW", "2330.TW", "AAPL"],
   stock_refresh_min: 5,
+  stock_show_updated: true,
+  stock_show_hint: true,
+  chart_full_day: true,
+  chart_sym_y: true,
+  chart_show_yaxis: true,
+  chart_show_xaxis: true,
+  chart_show_grid: true,
+  chart_show_hl: true,
+  chart_show_vol: true,
+  sched_days: "weekdays",
+  sched_start: "09:00",
+  sched_end: "13:30",
+  sched_mode: "stock",
+  other_mode: "year_cal",
+  rotate_set: "all",
+  rotate_min: 5,
+  idle_return_sec: 120,
   weather_refresh_min: 30,
   show_wd_header: true,
   year_wd_header: false,
@@ -222,11 +272,34 @@ const DEFAULT_PREFS = {
   nav_return_sec: 60,
 };
 
+let TW_LOCATIONS = [
+  { city: "台北市", dists: [["中正區",25.0324,121.5180],["大安區",25.0267,121.5435],["信義區",25.0306,121.5718],["中山區",25.0685,121.5335],["內湖區",25.0830,121.5900],["士林區",25.0928,121.5246]] },
+  { city: "新北市", dists: [["板橋區",25.0119,121.4638],["三重區",25.0615,121.4881],["中和區",24.9994,121.4988],["新莊區",25.0359,121.4328],["新店區",24.9675,121.5416],["淡水區",25.1695,121.4408]] },
+  { city: "基隆市", dists: [["仁愛區",25.1283,121.7419],["中正區",25.1469,121.7662],["信義區",25.1301,121.7652]] },
+  { city: "桃園市", dists: [["桃園區",24.9936,121.3010],["中壢區",24.9537,121.2257],["龜山區",24.9927,121.3378],["蘆竹區",25.0454,121.2929]] },
+  { city: "新竹市", dists: [["東區",24.8039,120.9912],["北區",24.8153,120.9554],["香山區",24.7695,120.9277]] },
+  { city: "新竹縣", dists: [["竹北市",24.8397,121.0040],["竹東鎮",24.7364,121.0919],["湖口鄉",24.9036,121.0436]] },
+  { city: "苗栗縣", dists: [["苗栗市",24.5602,120.8214],["頭份市",24.6879,120.9125],["竹南鎮",24.6857,120.8780]] },
+  { city: "台中市", dists: [["西屯區",24.1790,120.6410],["北屯區",24.1823,120.7132],["南屯區",24.1383,120.6401],["西區",24.1417,120.6637],["北區",24.1604,120.6806],["太平區",24.1264,120.7185]] },
+  { city: "彰化縣", dists: [["彰化市",24.0809,120.5420],["員林市",23.9591,120.5746],["鹿港鎮",24.0569,120.4354]] },
+  { city: "南投縣", dists: [["南投市",23.9157,120.6845],["埔里鎮",23.9663,120.9694],["草屯鎮",23.9776,120.6844]] },
+  { city: "雲林縣", dists: [["斗六市",23.7094,120.5433],["虎尾鎮",23.7082,120.4313],["北港鎮",23.5754,120.3025]] },
+  { city: "嘉義市", dists: [["東區",23.4801,120.4648],["西區",23.4801,120.4339]] },
+  { city: "嘉義縣", dists: [["太保市",23.4590,120.3328],["朴子市",23.4650,120.2470],["民雄鄉",23.5515,120.4285]] },
+  { city: "台南市", dists: [["東區",22.9804,120.2241],["中西區",22.9917,120.1972],["永康區",23.0260,120.2570],["安平區",22.9964,120.1645],["北區",23.0108,120.2059],["安南區",23.0472,120.1847]] },
+  { city: "高雄市", dists: [["苓雅區",22.6273,120.3125],["前鎮區",22.5880,120.3177],["三民區",22.6468,120.3121],["左營區",22.6881,120.2930],["鼓山區",22.6524,120.2810],["鳳山區",22.6273,120.3581],["小港區",22.5653,120.3541],["新興區",22.6311,120.3065]] },
+  { city: "屏東縣", dists: [["屏東市",22.6714,120.4879],["潮州鎮",22.5504,120.5428],["東港鎮",22.4650,120.4494],["恆春鎮",22.0040,120.7439]] },
+  { city: "宜蘭縣", dists: [["宜蘭市",24.7570,121.7530],["羅東鎮",24.6770,121.7669],["礁溪鄉",24.8234,121.7668]] },
+  { city: "花蓮縣", dists: [["花蓮市",23.9872,121.6015],["吉安鄉",23.9722,121.5641],["新城鄉",24.0285,121.6048]] },
+  { city: "台東縣", dists: [["台東市",22.7583,121.1444],["卑南鄉",22.7860,121.1217],["鹿野鄉",22.9125,121.1355]] },
+  { city: "澎湖縣", dists: [["馬公市",23.5655,119.5663],["湖西鄉",23.5833,119.6596]] },
+  { city: "金門縣", dists: [["金城鎮",24.4325,118.3186],["金湖鎮",24.4395,118.4148]] },
+  { city: "連江縣", dists: [["南竿鄉",26.1573,119.9365],["北竿鄉",26.2244,119.9977]] },
+];
+
 let LUA_PREFS = JSON.parse(JSON.stringify(DEFAULT_PREFS));
 let LOCAL_OVERRIDES = {};
-try {
-  LOCAL_OVERRIDES = JSON.parse(localStorage.getItem("twstock_web_overrides") || "{}");
-} catch (e) {}
+try { LOCAL_OVERRIDES = JSON.parse(localStorage.getItem("twstock_web_overrides") || "{}"); } catch (e) {}
 
 function getPrefs() {
   return Object.assign({}, LUA_PREFS, LOCAL_OVERRIDES, {
@@ -238,7 +311,7 @@ function setOverride(key, val) {
   try { localStorage.setItem("twstock_web_overrides", JSON.stringify(LOCAL_OVERRIDES)); } catch (e) {}
 }
 
-// 台灣國定假日（內建離線 + 自動抓 ruyut/TaiwanCalendar）
+// 台灣國定假日（內建 2026-2027 + 自動同步 ruyut/TaiwanCalendar）
 const HOLIDAYS_BY_YEAR = {
   2026: {
     holidays: {
@@ -334,7 +407,25 @@ function buildMonthHolidaySummary(y, m, dim) {
   return items.length ? ` [${items.join(" ")}]` : "";
 }
 
-// 解析最新 app.lua 內的常數與 DEFAULT_PREFS
+function parseTwLocationsFromLua(lua) {
+  const m = lua.match(/local\s+TW_LOCATIONS\s*=\s*\{([\s\S]*?)\n\}\s*\n/);
+  if (!m) return null;
+  const parsed = [];
+  const cityRe = /\{\s*city\s*=\s*"([^"]+)"\s*,\s*dists\s*=\s*\{([\s\S]*?)\}\s*\}/g;
+  let cm;
+  while ((cm = cityRe.exec(m[1])) !== null) {
+    const city = cm[1];
+    const dists = [];
+    const dRe = /\{\s*"([^"]+)"\s*,\s*([0-9.-]+)\s*,\s*([0-9.-]+)\s*\}/g;
+    let dm;
+    while ((dm = dRe.exec(cm[2])) !== null) {
+      dists.push([dm[1], parseFloat(dm[2]), parseFloat(dm[3])]);
+    }
+    if (dists.length > 0) parsed.push({ city, dists });
+  }
+  return parsed.length > 0 ? parsed : null;
+}
+
 let lastLuaText = "";
 let syncStatus = "預設";
 let lastSyncTime = "";
@@ -353,53 +444,53 @@ async function syncFromAppLua(forceRender = false) {
   }
   if (!lua) {
     syncStatus = navigator.onLine ? "離線/快取" : "離線";
-    updateTopBar();
+    renderTopBar();
     return;
   }
   syncStatus = "已同步";
   lastSyncTime = formatTime12(new Date());
-  if (lua === lastLuaText) { updateTopBar(); return; }
+  if (lua === lastLuaText) { renderTopBar(); return; }
   lastLuaText = lua;
 
   const oh = lua.match(/OPEN_HOUR\s*,\s*OPEN_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
   if (oh) CFG.openMins = parseInt(oh[1], 10) * 60 + parseInt(oh[2], 10);
-
   const ch = lua.match(/CLOSE_HOUR\s*,\s*CLOSE_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
   if (ch) CFG.closeMins = parseInt(ch[1], 10) * 60 + parseInt(ch[2], 10);
-
   const wk = lua.match(/WEEKDAYS_ONLY\s*=\s*(true|false)/);
   if (wk) CFG.weekdaysOnly = (wk[1] === "true");
-
   const idle = lua.match(/IDLE_RETURN_SECONDS\s*=\s*(\d+)/);
   if (idle) CFG.idleLimitSec = parseInt(idle[1], 10);
-
-  const latM = lua.match(/WEATHER_LAT\s*=\s*([0-9.-]+)/);
-  if (latM) CFG.lat = parseFloat(latM[1]);
-  const lonM = lua.match(/WEATHER_LON\s*=\s*([0-9.-]+)/);
-  if (lonM) CFG.lon = parseFloat(lonM[1]);
-
   const fixedM = lua.match(/FIXED_TWII\s*=\s*\{\s*code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/);
   if (fixedM) { CFG.fixedCode = fixedM[1]; CFG.fixedName = fixedM[2]; }
+
+  const locs = parseTwLocationsFromLua(lua);
+  if (locs) TW_LOCATIONS = locs;
 
   const defBlock = lua.match(/local\s+DEFAULT_PREFS\s*=\s*\{([\s\S]*?)\n\}/);
   if (defBlock) {
     const b = defBlock[1];
-    const strVal = (k) => { const m = b.match(new RegExp(k + '\\s*=\\s*"([^"]+)"')); return m ? m[1] : null; };
-    const numVal = (k) => { const m = b.match(new RegExp(k + '\\s*=\\s*(0x[0-9A-Fa-f]+|\\d+)')); return m ? Number(m[1]) : null; };
-    const boolVal = (k) => { const m = b.match(new RegExp(k + '\\s*=\\s*(true|false)')); return m ? (m[1] === "true") : null; };
+    const strVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*"([^"]+)"')); return mm ? mm[1] : null; };
+    const numVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(0x[0-9A-Fa-f]+|\\d+)')); return mm ? Number(mm[1]) : null; };
+    const fltVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*([0-9.-]+)')); return mm ? parseFloat(mm[1]) : null; };
+    const boolVal = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(true|false)')); return mm ? (mm[1] === "true") : null; };
 
-    if (strVal("style_mode")) LUA_PREFS.style_mode = strVal("style_mode");
-    if (boolVal("cal_bold") !== null) LUA_PREFS.cal_bold = boolVal("cal_bold");
-    if (numVal("text_scale")) LUA_PREFS.text_scale = numVal("text_scale");
-    if (numVal("wknd_fg_hex") !== null) LUA_PREFS.wknd_fg_hex = numVal("wknd_fg_hex");
-    if (numVal("wknd_bg_hex") !== null) LUA_PREFS.wknd_bg_hex = numVal("wknd_bg_hex");
-    if (strVal("stock_layout")) LUA_PREFS.stock_layout = strVal("stock_layout");
-    if (numVal("stock_refresh_min")) LUA_PREFS.stock_refresh_min = numVal("stock_refresh_min");
-    if (numVal("weather_refresh_min")) LUA_PREFS.weather_refresh_min = numVal("weather_refresh_min");
-    if (boolVal("show_wd_header") !== null) LUA_PREFS.show_wd_header = boolVal("show_wd_header");
-    if (boolVal("year_wd_header") !== null) LUA_PREFS.year_wd_header = boolVal("year_wd_header");
-    if (strVal("wd_style")) LUA_PREFS.wd_style = strVal("wd_style");
-    if (numVal("nav_return_sec")) LUA_PREFS.nav_return_sec = numVal("nav_return_sec");
+    const boolKeys = [
+      "cal_bold", "top_show_date", "top_show_wday", "top_show_time", "top_show_left",
+      "top_show_exit", "top_show_loc", "wx_show_sky", "wx_show_humidity", "wx_show_rain",
+      "stock_show_updated", "stock_show_hint", "chart_full_day", "chart_sym_y",
+      "chart_show_yaxis", "chart_show_xaxis", "chart_show_grid", "chart_show_hl",
+      "chart_show_vol", "show_wd_header", "year_wd_header"
+    ];
+    boolKeys.forEach(k => { const bv = boolVal(k); if (bv !== null) LUA_PREFS[k] = bv; });
+
+    const strKeys = ["style_mode", "top_align", "wx_city", "wx_dist", "wx_temp_mode", "stock_layout", "sched_days", "sched_start", "sched_end", "sched_mode", "other_mode", "rotate_set", "wd_style"];
+    strKeys.forEach(k => { const sv = strVal(k); if (sv !== null) LUA_PREFS[k] = sv; });
+
+    const numKeys = ["text_scale", "wknd_fg_hex", "wknd_bg_hex", "top_font_size", "stock_refresh_min", "rotate_min", "idle_return_sec", "weather_refresh_min", "nav_return_sec"];
+    numKeys.forEach(k => { const nv = numVal(k); if (nv !== null) LUA_PREFS[k] = nv; });
+
+    const latV = fltVal("wx_lat"); if (latV !== null) LUA_PREFS.wx_lat = latV;
+    const lonV = fltVal("wx_lon"); if (lonV !== null) LUA_PREFS.wx_lon = lonV;
 
     const slotsM = b.match(/custom_slots\s*=\s*\{([^}]+)\}/);
     if (slotsM) {
@@ -408,9 +499,11 @@ async function syncFromAppLua(forceRender = false) {
     }
   }
 
+  weatherCache.fetchedAt = 0;
+  await getWeatherText(false);
   applyVisualPrefs();
   if (forceRender) render();
-  else updateTopBar();
+  else renderTopBar();
 }
 
 function applyVisualPrefs() {
@@ -422,6 +515,7 @@ function applyVisualPrefs() {
   root.style.setProperty("--wknd-fg", fgHex);
   root.style.setProperty("--cal-weight", p.cal_bold ? "900" : "600");
   root.style.setProperty("--text-scale", String((p.text_scale || 100) / 100));
+  root.style.setProperty("--top-scale", String((p.top_font_size || 19) / 19));
 
   const appEl = document.getElementById("app");
   appEl.classList.remove("style-pure", "style-classic");
@@ -429,7 +523,6 @@ function applyVisualPrefs() {
   if (p.style_mode === "classic") appEl.classList.add("style-classic");
 }
 
-// 12 小時制 AM/PM 時間
 function formatTime12(d) {
   let h = d.getHours();
   const ampm = h >= 12 ? "PM" : "AM";
@@ -438,7 +531,16 @@ function formatTime12(d) {
   return `${String(h).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} ${ampm}`;
 }
 
-// Open-Meteo 即時天氣（同步 app.lua 座標與更新週期）
+function shortLocationLabel(p) {
+  const city = p.wx_city || "";
+  const dist = p.wx_dist || "";
+  if (!dist) return city;
+  if (["東區","西區","南區","北區","中區"].includes(dist)) {
+    return city.replace(/[市縣]$/, "") + dist;
+  }
+  return dist;
+}
+
 let weatherCache = { text: "--°C", fetchedAt: 0 };
 function weatherCodeToText(code) {
   if (code === 0) return "晴";
@@ -454,25 +556,43 @@ function weatherCodeToText(code) {
 }
 
 async function getWeatherText(force = false) {
-  if (!navigator.onLine) return "離線";
   const p = getPrefs();
+  const wxOff = (p.wx_temp_mode === "off") && !p.wx_show_sky && !p.wx_show_humidity && !p.wx_show_rain;
+  if (wxOff) return "";
+  if (!navigator.onLine) return "離線";
   const ttl = (p.weather_refresh_min || 30) * 60 * 1000;
   const now = Date.now();
   if (!force && weatherCache.fetchedAt && (now - weatherCache.fetchedAt) < ttl) {
     return weatherCache.text;
   }
+  const lat = Number(p.wx_lat) || CFG.lat;
+  const lon = Number(p.wx_lon) || CFG.lon;
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${CFG.lat.toFixed(4)}&longitude=${CFG.lon.toFixed(4)}&current=temperature_2m,weather_code&daily=precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=1`;
     const res = await fetch(url);
     if (res.ok) {
       const data = await res.json();
       if (data && data.current && typeof data.current.temperature_2m === "number") {
         const temp = Math.round(data.current.temperature_2m);
+        const tmin = data.daily && data.daily.temperature_2m_min ? Math.round(data.daily.temperature_2m_min[0]) : null;
+        const tmax = data.daily && data.daily.temperature_2m_max ? Math.round(data.daily.temperature_2m_max[0]) : null;
         const desc = weatherCodeToText(data.current.weather_code);
-        const rain = data.daily && data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[0] : null;
-        const txt = typeof rain === "number" ? `${temp}°C ${desc} ${Math.round(rain)}%` : `${temp}°C ${desc}`;
+        const hum  = typeof data.current.relative_humidity_2m === "number" ? Math.round(data.current.relative_humidity_2m) : null;
+        const rain = data.daily && data.daily.precipitation_probability_max ? Math.round(data.daily.precipitation_probability_max[0]) : null;
+
+        const parts = [];
+        if (p.top_show_loc) { const loc = shortLocationLabel(p); if (loc) parts.push(loc); }
+        const tm = p.wx_temp_mode || "now";
+        if (tm === "now") parts.push(`${temp}°C`);
+        else if (tm === "range") parts.push((tmin !== null && tmax !== null) ? `${tmin}-${tmax}°C` : `${temp}°C`);
+        else if (tm === "both") parts.push((tmin !== null && tmax !== null) ? `${temp}°C(${tmin}-${tmax})` : `${temp}°C`);
+        if (p.wx_show_sky) parts.push(desc);
+        if (p.wx_show_humidity && hum !== null) parts.push(`濕${hum}%`);
+        if (p.wx_show_rain && rain !== null) parts.push(`雨${rain}%`);
+
+        const txt = parts.join(" ");
         weatherCache = { text: txt, fetchedAt: now };
-        updateTopBar();
+        renderTopBar();
         return txt;
       }
     }
@@ -480,27 +600,60 @@ async function getWeatherText(force = false) {
   return weatherCache.text || "離線";
 }
 
-// 狀態與導覽控制
+function parseHHMM(s, fb) {
+  const m = String(s || fb).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fb;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function isScheduleDayAllowed(dt, schedDays) {
+  if (schedDays === "off") return false;
+  if (schedDays === "daily") return true;
+  const dow = dt.getDay();
+  if (dow === 0 || dow === 6) return false;
+  if (schedDays === "weekdays_all") return true;
+  const { hName } = getDayHolidayInfo(dt.getFullYear(), dt.getMonth() + 1, dt.getDate(), false);
+  return !hName;
+}
+
+function getScheduledTargetMode() {
+  const p = getPrefs();
+  const sDays = p.sched_days || "weekdays";
+  if (sDays === "off") return { mode: p.other_mode || "year_cal", inSched: false };
+  const now = new Date();
+  const sm = parseHHMM(p.sched_start, 9 * 60);
+  const em = parseHHMM(p.sched_end, 13 * 60 + 30);
+  const cm = now.getHours() * 60 + now.getMinutes();
+  let inSched = false;
+  if (sm === em) inSched = isScheduleDayAllowed(now, sDays);
+  else if (sm < em) inSched = (cm >= sm && cm < em) && isScheduleDayAllowed(now, sDays);
+  else {
+    if (cm >= sm) inSched = isScheduleDayAllowed(now, sDays);
+    else if (cm < em) {
+      const prev = new Date(now.getTime() - 86400000);
+      inSched = isScheduleDayAllowed(prev, prev, sDays);
+    }
+  }
+  return { mode: inSched ? (p.sched_mode || "stock") : (p.other_mode || "year_cal"), inSched };
+}
+
 let simMarketForce = false;
 let manualOverride = false;
-let lastMarketState = null;
-let currentView = "auto"; // "stock" | "year" | "three"
+let lastSchedState = null;
+let currentView = "auto";
 let yearView = null;
 let focusYear = new Date().getFullYear();
 let focusMonth = new Date().getMonth() + 1;
 let idleSeconds = 0;
 let navAwaySeconds = 0;
+let rotateIdx = 0;
+let lastRotateAt = 0;
 let stockTimer = null;
 
 function isMarketHours() {
   if (simMarketForce) return true;
-  const now = new Date();
-  const day = now.getDay();
-  if (CFG.weekdaysOnly && (day === 0 || day === 6)) return false;
-  const { hName } = getDayHolidayInfo(now.getFullYear(), now.getMonth() + 1, now.getDate(), false);
-  if (hName) return false;
-  const mins = now.getHours() * 60 + now.getMinutes();
-  return mins >= CFG.openMins && mins < CFG.closeMins;
+  const { mode } = getScheduledTargetMode();
+  return mode === "stock";
 }
 
 function flashScreen() {
@@ -511,19 +664,13 @@ function flashScreen() {
 }
 
 function handleLeftBtn() {
-  if (currentView === "stock") {
-    manualOverride = true;
-    goYear();
-  } else {
-    goStock(true);
-  }
+  if (currentView === "stock") { manualOverride = true; goYear(); }
+  else { goStock(true); }
 }
 
 function handleRightBtn() {
-  if (currentView === "three") {
-    goYear();
-  } else {
-    // 網頁端右鍵作為「盤中模擬開關」，方便離峰預覽看盤
+  if (currentView === "three") { manualOverride = true; goYear(); }
+  else {
     simMarketForce = !simMarketForce;
     manualOverride = false;
     idleSeconds = 0;
@@ -532,10 +679,7 @@ function handleRightBtn() {
 }
 
 function goStock(isManual = false) {
-  if (!navigator.onLine) {
-    goYear();
-    return;
-  }
+  if (!navigator.onLine) { goYear(); return; }
   if (isManual) manualOverride = true;
   currentView = "stock";
   idleSeconds = 0;
@@ -556,6 +700,7 @@ function openThreeMonth(y, m) {
   focusYear = y;
   focusMonth = m;
   yearView = (y !== new Date().getFullYear()) ? y : null;
+  manualOverride = true;
   idleSeconds = 0;
   navAwaySeconds = 0;
   flashScreen();
@@ -569,7 +714,6 @@ function shiftMonth(y, m, delta) {
   return [ny, nm];
 }
 
-// 股票列表與雙代理快速抓取
 const QUOTE_CACHE = {};
 function normalizeSymbol(raw) {
   if (!raw) return null;
@@ -600,6 +744,15 @@ function getFallbackQuote(symbol) {
     : [192.8, 193.2, 192.1, 191.9, 192.7, 193.8, 194.45];
   const price = pts[pts.length - 1];
   const diff = price - prev;
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const startSec = Math.floor(new Date(y, m, d, 9, 0, 0).getTime() / 1000);
+  const endSec   = Math.floor(new Date(y, m, d, 13, 30, 0).getTime() / 1000);
+  const series = pts.map((v, idx) => ({
+    ts: startSec + Math.floor((idx / Math.max(1, pts.length - 1)) * 3600),
+    close: v,
+    vol: (idx + 1) * 1.2e9
+  }));
   return {
     price: price.toFixed(2),
     diff,
@@ -608,20 +761,37 @@ function getFallbackQuote(symbol) {
     high: Math.max(...pts),
     low: Math.min(...pts),
     points: pts,
+    series,
+    sessStart: startSec,
+    sessEnd: endSec,
+    gmtOffset: -now.getTimezoneOffset() * 60,
     isLive: false,
-    updatedStr: formatTime12(new Date())
+    updatedStr: formatTime12(now)
   };
 }
 
 function parseYahooPayload(data) {
   const res = data.chart.result[0];
-  const meta = res.meta;
+  const meta = res.meta || {};
   const price = meta.regularMarketPrice;
-  const prev = meta.chartPreviousClose;
+  const prev = meta.chartPreviousClose || meta.previousClose;
   const diff = price - prev;
   const pct = (diff / prev) * 100;
-  const closes = (res.indicators.quote[0].close || []).filter(v => typeof v === "number");
-  const pts = closes.length > 1 ? closes : [prev, price];
+  const closes = (res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close) || [];
+  const vols = (res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].volume) || [];
+  const tsList = res.timestamp || [];
+  const series = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (typeof closes[i] === "number") {
+      series.push({ ts: typeof tsList[i] === "number" ? tsList[i] : null, close: closes[i], vol: typeof vols[i] === "number" ? vols[i] : 0 });
+    }
+  }
+  const pts = series.length > 0 ? series.map(x => x.close) : [prev, price];
+  if (series.length > 0 && Math.abs(series[series.length - 1].close - price) > 0.0001) {
+    series.push({ ts: meta.regularMarketTime || Math.floor(Date.now() / 1000), close: price, vol: 0 });
+    pts.push(price);
+  }
+  const reg = meta.currentTradingPeriod && meta.currentTradingPeriod.regular;
   return {
     price: price.toFixed(2),
     diff,
@@ -630,6 +800,10 @@ function parseYahooPayload(data) {
     high: Math.max(...pts),
     low: Math.min(...pts),
     points: pts,
+    series,
+    sessStart: reg && typeof reg.start === "number" ? reg.start : null,
+    sessEnd: reg && typeof reg.end === "number" ? reg.end : null,
+    gmtOffset: typeof meta.gmtoffset === "number" ? meta.gmtoffset : 28800,
     isLive: true,
     updatedStr: formatTime12(new Date())
   };
@@ -637,7 +811,7 @@ function parseYahooPayload(data) {
 
 async function fetchQuoteFast(symbol) {
   if (!navigator.onLine) return getFallbackQuote(symbol);
-  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d&_=${Date.now()}`;
+  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=1d&includePrePost=false&_=${Date.now()}`;
   const encoded = encodeURIComponent(yahooUrl);
   const p1 = async () => {
     const r = await fetch(`https://api.allorigins.win/raw?url=${encoded}`);
@@ -649,7 +823,7 @@ async function fetchQuoteFast(symbol) {
     if (!r.ok) throw new Error();
     return parseYahooPayload(await r.json());
   };
-  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error()), 2500));
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error()), 2800));
   try {
     const fresh = await Promise.race([Promise.any([p1(), p2()]), timeout]);
     QUOTE_CACHE[symbol] = fresh;
@@ -659,8 +833,14 @@ async function fetchQuoteFast(symbol) {
   }
 }
 
-// 雙向基準線走勢圖：平盤基準虛線 + 上方(漲區)平滑淺灰填色 + 下方(跌區)直紋影線
-function drawChart(canvas, points, prev, compact) {
+function fmtVolShort(v) {
+  if (v >= 1e8) return (v >= 1e9 ? (v / 1e8).toFixed(0) : (v / 1e8).toFixed(1)) + "億";
+  if (v >= 1e4) return (v >= 1e5 ? (v / 1e4).toFixed(0) : (v / 1e4).toFixed(1)) + "萬";
+  return String(Math.round(v));
+}
+
+function drawChart(canvas, quote, compact) {
+  const p = getPrefs();
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
@@ -669,73 +849,156 @@ function drawChart(canvas, points, prev, compact) {
   canvas.height = rect.height * dpr;
   const ctx = canvas.getContext("2d");
   ctx.scale(dpr, dpr);
-  const w = rect.width, h = rect.height;
-  const padX = compact ? 4 : 6, padY = compact ? 5 : 8;
-  const cw = Math.max(10, w - padX * 2), ch = Math.max(10, h - padY * 2);
 
-  let minV = Math.min(prev, ...points);
-  let maxV = Math.max(prev, ...points);
-  const span = Math.max(0.01, maxV - minV);
-  minV -= span * 0.12;
-  maxV += span * 0.12;
-  const toY = v => Math.max(padY, Math.min(padY + ch, padY + ch - ((v - minV) / (maxV - minV)) * ch));
+  const w = rect.width, h = rect.height;
+  const prev = quote.prev || 100;
+  const series = (quote.series && quote.series.length > 0) ? quote.series : (quote.points || [prev, prev]).map(v => ({ ts: null, close: v, vol: 0 }));
+  const fullDay = p.chart_full_day !== false;
+  const symY = p.chart_sym_y !== false;
+  const showY = p.chart_show_yaxis !== false;
+  const showX = p.chart_show_xaxis !== false;
+  const showGrid = p.chart_show_grid !== false;
+  const showHL = p.chart_show_hl !== false;
+  const showVol = p.chart_show_vol !== false;
+
+  const useTs = fullDay && quote.sessStart && quote.sessEnd && (quote.sessEnd > quote.sessStart) && (series[0].ts !== null);
+  const sessSpan = useTs ? (quote.sessEnd - quote.sessStart) : 1;
+  const gmtOff = quote.gmtOffset || 28800;
+
+  let hiV = series[0].close, loV = series[0].close, hiIdx = 0, loIdx = 0, maxVol = 0;
+  series.forEach((pt, i) => {
+    if (pt.close > hiV) { hiV = pt.close; hiIdx = i; }
+    if (pt.close < loV) { loV = pt.close; loIdx = i; }
+    if ((pt.vol || 0) > maxVol) maxVol = pt.vol;
+  });
+
+  let minV, maxV;
+  if (symY) {
+    const dev = Math.max(Math.abs(hiV - prev), Math.abs(loV - prev), Math.max(0.05, Math.abs(prev) * 0.002)) * 1.08;
+    minV = prev - dev; maxV = prev + dev;
+  } else {
+    minV = Math.min(prev, loV); maxV = Math.max(prev, hiV);
+    const sp = Math.max(0.01, maxV - minV);
+    minV -= sp * 0.1; maxV += sp * 0.1;
+  }
+
+  const leftW = showY ? (compact ? 38 : 54) : 6;
+  const rightPad = 6, topPad = 5;
+  const botH = showX ? (compact ? 14 : 18) : 5;
+  const ox = leftW, cw = Math.max(20, w - leftW - rightPad);
+  const totalH = Math.max(28, h - topPad - botH);
+  const volH = showVol ? Math.max(16, Math.floor(totalH * 0.24)) : 0;
+  const volGap = showVol ? 4 : 0;
+  const priceH = Math.max(20, totalH - volH - volGap);
+  const priceOy = topPad, priceBotY = priceOy + priceH;
+  const volOy = priceBotY + volGap;
+
+  const toY = v => Math.max(priceOy, Math.min(priceBotY, priceBotY - ((v - minV) / Math.max(0.0001, maxV - minV)) * priceH));
+  const toX = i => {
+    if (useTs) {
+      const f = Math.max(0, Math.min(1, (series[i].ts - quote.sessStart) / sessSpan));
+      return ox + f * cw;
+    }
+    return series.length > 1 ? ox + (i / (series.length - 1)) * cw : ox;
+  };
   const py = toY(prev);
 
-  if (points.length >= 2) {
-    for (let i = 0; i < points.length - 1; i++) {
-      const x1 = padX + (i / (points.length - 1)) * cw;
-      const y1 = toY(points[i]);
-      const x2 = padX + ((i + 1) / (points.length - 1)) * cw;
-      const y2 = toY(points[i + 1]);
+  ctx.strokeStyle = "#999999"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(ox, priceOy); ctx.lineTo(ox, priceBotY); ctx.lineTo(ox + cw, priceBotY); ctx.stroke();
+  if (showVol) {
+    ctx.beginPath(); ctx.moveTo(ox, volOy); ctx.lineTo(ox, volOy + volH); ctx.moveTo(ox, volOy); ctx.lineTo(ox + cw, volOy); ctx.moveTo(ox, volOy + volH); ctx.lineTo(ox + cw, volOy + volH); ctx.stroke();
+  }
+
+  const ticks = [];
+  if (useTs) {
+    const sLoc = quote.sessStart + gmtOff, eLoc = quote.sessEnd + gmtOff;
+    let hLoc = Math.floor(sLoc / 3600) * 3600;
+    if (hLoc < sLoc) hLoc += 3600;
+    while (hLoc <= eLoc) {
+      ticks.push({ frac: (hLoc - sLoc) / sessSpan, lbl: String(Math.floor((hLoc % 86400) / 3600)).padStart(2, "0") });
+      hLoc += 3600;
+    }
+  }
+
+  if (showGrid) {
+    ctx.save(); ctx.strokeStyle = "#DDDDDD"; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    const hVals = symY ? [maxV, (maxV + prev) * 0.5, (prev + minV) * 0.5, minV] : [maxV, (maxV + minV) * 0.5, minV];
+    hVals.forEach(hv => { const gy = toY(hv); ctx.beginPath(); ctx.moveTo(ox + 1, gy); ctx.lineTo(ox + cw, gy); ctx.stroke(); });
+    ticks.forEach(tk => { const gx = ox + tk.frac * cw; ctx.beginPath(); ctx.moveTo(gx, priceOy + 1); ctx.lineTo(gx, showVol ? volOy + volH : priceBotY); ctx.stroke(); });
+    ctx.restore();
+  }
+
+  if (series.length >= 2) {
+    for (let i = 0; i < series.length - 1; i++) {
+      const x1 = toX(i), y1 = toY(series[i].close), x2 = toX(i + 1), y2 = toY(series[i + 1].close);
       const dx = Math.max(1, x2 - x1);
       for (let px = Math.floor(x1); px <= Math.floor(x2); px++) {
-        const t = x2 === x1 ? 0 : (px - x1) / dx;
-        const y = y1 + (y2 - y1) * t;
-        if (y < py) {
-          ctx.fillStyle = "#DDDDDD";
-          ctx.fillRect(px, y, 1, py - y);
-        } else if (y > py && ((px - padX) % 6) < 2) {
-          ctx.fillStyle = "#999999";
-          ctx.fillRect(px, py + 1, 1, y - py);
-        }
+        const y = y1 + (y2 - y1) * (x2 === x1 ? 0 : (px - x1) / dx);
+        if (y < py) { ctx.fillStyle = "#DDDDDD"; ctx.fillRect(px, y, 1, py - y); }
+        else if (y > py && ((px - ox) % 5) < 2) { ctx.fillStyle = "#999999"; ctx.fillRect(px, py + 1, 1, y - py); }
       }
     }
   }
 
-  ctx.save();
-  ctx.strokeStyle = "#555555";
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([6, 4]);
-  ctx.beginPath();
-  ctx.moveTo(padX, py);
-  ctx.lineTo(padX + cw, py);
-  ctx.stroke();
-  ctx.restore();
+  ctx.save(); ctx.strokeStyle = "#555555"; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.moveTo(ox, py); ctx.lineTo(ox + cw, py); ctx.stroke(); ctx.restore();
 
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, py - 1.5, padX, 3);
-  ctx.fillRect(padX + cw, py - 1.5, padX, 3);
-
-  if (points.length >= 2) {
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = compact ? 2.5 : 3.5;
-    ctx.lineJoin = "round";
+  if (series.length >= 2) {
+    ctx.strokeStyle = "#000"; ctx.lineWidth = compact ? 2 : 3; ctx.lineJoin = "round";
     ctx.beginPath();
-    let lx = padX, ly = py;
-    points.forEach((v, i) => {
-      const x = padX + (i / (points.length - 1)) * cw;
-      const y = toY(v);
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      lx = x; ly = y;
-    });
+    let lx = ox, ly = py;
+    series.forEach((pt, i) => { const x = toX(i), y = toY(pt.close); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); lx = x; ly = y; });
     ctx.stroke();
-    const d = compact ? 5 : 7;
-    ctx.fillRect(lx - d / 2, ly - d / 2, d, d);
+    const d = compact ? 4 : 6; ctx.fillStyle = "#000"; ctx.fillRect(lx - d / 2, ly - d / 2, d, d);
+  }
+
+  if (showVol && maxVol > 0) {
+    ctx.fillStyle = "#666666";
+    const bw = Math.max(1, Math.min(3, Math.floor(cw / 200)));
+    series.forEach((pt, i) => {
+      if ((pt.vol || 0) > 0) {
+        const bh = Math.max(1, Math.floor((pt.vol / maxVol) * (volH - 2)));
+        ctx.fillRect(toX(i), volOy + volH - bh, bw, bh);
+      }
+    });
+  }
+
+  if (showY) {
+    ctx.font = `800 ${compact ? 9 : 11}px sans-serif`; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    const fmtP = v => prev >= 1000 ? (compact ? v.toFixed(0) : v.toFixed(1)) : v.toFixed(1);
+    const yVals = symY ? [maxV, (maxV + prev) * 0.5, prev, (prev + minV) * 0.5, minV] : [maxV, (maxV + minV) * 0.5, minV];
+    yVals.forEach((vv, idx) => {
+      ctx.fillStyle = (symY && idx > 2) ? "#666666" : "#000000";
+      ctx.fillText(fmtP(vv), ox - 4, Math.max(priceOy + 5, Math.min(priceBotY - 5, toY(vv))));
+    });
+    if (showVol && maxVol > 0) {
+      ctx.fillStyle = "#666666"; ctx.textBaseline = "top";
+      ctx.fillText(fmtVolShort(maxVol), ox - 4, volOy + 1);
+    }
+  }
+
+  if (showX && ticks.length > 0) {
+    ctx.font = `900 ${compact ? 9 : 11}px sans-serif`; ctx.fillStyle = "#000"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ticks.forEach(tk => { ctx.fillText(tk.lbl, ox + tk.frac * cw, (showVol ? volOy + volH : priceBotY) + 2); });
+  }
+
+  if (showHL && series.length > 0) {
+    ctx.font = `900 ${compact ? 9 : 11}px sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    const fmtP = v => prev >= 1000 ? v.toFixed(1) : v.toFixed(2);
+    const hx = Math.min(ox + cw - 36, Math.max(ox + 3, toX(hiIdx) + 3)), hy = Math.max(priceOy + 11, toY(hiV) - 2);
+    ctx.fillStyle = "#fff"; ctx.fillRect(hx - 1, hy - 11, 38, 12);
+    ctx.fillStyle = "#000"; ctx.fillText(fmtP(hiV), hx, hy);
+    if (Math.abs(hiV - loV) > 0.01) {
+      const lx = Math.min(ox + cw - 36, Math.max(ox + 3, toX(loIdx) + 3)), ly = Math.min(priceBotY - 1, toY(loV) + 12);
+      ctx.fillStyle = "#fff"; ctx.fillRect(lx - 1, ly - 11, 38, 12);
+      ctx.fillStyle = "#000"; ctx.fillText(fmtP(loV), lx, ly);
+    }
   }
 }
 
 function paintStockCards(root, stocks, quotes, note) {
-  const isQuad = getPrefs().stock_layout === "quad" && stocks.length >= 4;
+  const p = getPrefs();
+  const isQuad = p.stock_layout === "quad" && stocks.length >= 4;
   let html = `<div class="stock-wrap" onclick="manualOverride=true; goYear()"><div class="stock-grid ${isQuad ? "quad" : ""}">`;
   stocks.forEach((s, i) => {
     const q = quotes[i];
@@ -753,23 +1016,30 @@ function paintStockCards(root, stocks, quotes, note) {
         <div class="chart-box"><canvas id="cv-${i}"></canvas></div>
       </div>`;
   });
-  html += `</div><div class="stock-hint">${note}</div></div>`;
+  html += `</div>${note ? `<div class="stock-hint">${note}</div>` : ""}</div>`;
   root.innerHTML = html;
   requestAnimationFrame(() => {
-    quotes.forEach((q, i) => drawChart(document.getElementById(`cv-${i}`), q.points, q.prev, isQuad));
+    quotes.forEach((q, i) => drawChart(document.getElementById(`cv-${i}`), q, isQuad));
   });
 }
 
 async function renderStockView(root) {
+  const p = getPrefs();
   const stocks = getActiveStocks();
   const cached = stocks.map(s => getFallbackQuote(s.code));
-  paintStockCards(root, stocks, cached, `更新 ${cached[0].updatedStr} | 虛線=昨收平盤 | 點畫面切年曆`);
+  const fParts = [];
+  if (p.stock_show_updated !== false) fParts.push(`更新 ${cached[0].updatedStr}`);
+  if (p.stock_show_hint !== false) fParts.push("虛線=昨收平盤 | 點畫面切年曆");
+  paintStockCards(root, stocks, cached, fParts.join(" | "));
 
   const fresh = await Promise.all(stocks.map(s => fetchQuoteFast(s.code)));
   if (currentView === "stock") {
     const t = fresh[0].updatedStr || formatTime12(new Date());
     const liveTag = fresh.some(q => q.isLive) ? "" : "(離線快取) ";
-    paintStockCards(root, stocks, fresh, `更新 ${t} ${liveTag}| 虛線=昨收平盤 | 點畫面切年曆`);
+    const nParts = [];
+    if (p.stock_show_updated !== false) nParts.push(`更新 ${t} ${liveTag}`);
+    if (p.stock_show_hint !== false) nParts.push("虛線=昨收平盤 | 點畫面切年曆");
+    paintStockCards(root, stocks, fresh, nParts.join(" | "));
   }
 }
 
@@ -788,9 +1058,7 @@ function renderYearView(root) {
     const dim = new Date(year, m, 0).getDate();
     html += `<div class="m-block" onclick="event.stopPropagation(); openThreeMonth(${year}, ${m})">
       <div class="m-title ${isCurM ? "cur" : ""}">${m}月</div>`;
-    if (p.year_wd_header) {
-      html += `<div class="yr-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
-    }
+    if (p.year_wd_header) html += `<div class="yr-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
     html += `<div class="d-grid">`;
     for (let slot = 0; slot < 42; slot++) {
       const d = slot - firstWday + 1;
@@ -815,10 +1083,9 @@ function renderThreeMonthView(root) {
   const p = getPrefs();
   const now = new Date();
   const wkLabels = p.wd_style === "en" ? ["S","M","T","W","T","F","S"] : ["日","一","二","三","四","五","六"];
-  const deltas = [-1, 0, 1];
   let html = `<div class="three-wrap" onclick="goYear()">`;
 
-  deltas.forEach(delta => {
+  [-1, 0, 1].forEach(delta => {
     const [y, m] = shiftMonth(focusYear, focusMonth, delta);
     ensureYearHolidays(y);
     const isFocus = delta === 0;
@@ -829,9 +1096,7 @@ function renderThreeMonthView(root) {
 
     html += `<div class="tm-card ${isFocus ? "focus" : ""}">
       <div class="tm-title">${y} 年 ${String(m).padStart(2,"0")} 月${summary}</div>`;
-    if (p.show_wd_header !== false) {
-      html += `<div class="tm-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
-    }
+    if (p.show_wd_header !== false) html += `<div class="tm-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
     html += `<div class="tm-days">`;
     for (let slot = 0; slot < 42; slot++) {
       const d = slot - firstWday + 1;
@@ -853,61 +1118,89 @@ function renderThreeMonthView(root) {
   root.innerHTML = html;
 }
 
-function updateTopBar() {
+function renderTopBar() {
+  const p = getPrefs();
   const now = new Date();
   const wdays = ["日", "一", "二", "三", "四", "五", "六"];
-  const dateStr = `${String(now.getMonth() + 1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")}(${wdays[now.getDay()]})`;
-  const timeStr = formatTime12(now);
-  const wStr = navigator.onLine ? (weatherCache.text || "--°C") : "離線";
-  const yrPrefix = (currentView === "year" && yearView && yearView !== now.getFullYear()) ? `【${yearView}年】` : "";
+  const showLeft = p.top_show_left !== false;
+  const showRight = (currentView === "three") ? showLeft : (p.top_show_exit === true);
+  const trueCenter = (p.top_align !== "fill_center");
 
-  document.getElementById("top-center").textContent = `${yrPrefix}${dateStr} ${timeStr} | ${wStr}`;
-  document.getElementById("btn-left").textContent = currentView === "stock" ? "年曆" : "看盤";
-  document.getElementById("btn-right").textContent = currentView === "three" ? "回年曆" : (simMarketForce ? "模擬:開" : "模擬:關");
+  const leftLbl = currentView === "stock" ? "年曆" : "看盤";
+  const rightLbl = currentView === "three" ? "年曆" : "退出";
+
+  const dtParts = [];
+  if (currentView === "year" && yearView && yearView !== now.getFullYear()) dtParts.push(`【${yearView}年】`);
+  let dChunk = "";
+  if (p.top_show_date !== false) dChunk += `${String(now.getMonth() + 1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")}`;
+  if (p.top_show_wday !== false) dChunk += `(${wdays[now.getDay()]})`;
+  if (dChunk) dtParts.push(dChunk);
+  if (p.top_show_time !== false) dtParts.push(formatTime12(now));
+
+  const leftTxt = dtParts.join(" ");
+  const wxTxt = navigator.onLine ? (weatherCache.text || "") : "離線";
+  const centerTxt = (leftTxt && wxTxt) ? `${leftTxt} | ${wxTxt}` : (leftTxt || wxTxt || "·");
+
+  let leftHtml = "";
+  if (showLeft) leftHtml = `<button class="nav-btn" onclick="handleLeftBtn()">${leftLbl}</button>`;
+  else if (trueCenter && showRight) leftHtml = `<div class="nav-spacer"></div>`;
+
+  let rightHtml = "";
+  if (showRight) rightHtml = `<button class="nav-btn" onclick="handleRightBtn()">${rightLbl}</button>`;
+  else if (trueCenter && showLeft) rightHtml = `<div class="nav-spacer"></div>`;
+
+  const alignCls = trueCenter ? "true-center" : "fill-center";
+  document.getElementById("top-bar").innerHTML =
+    `${leftHtml}<div class="top-center ${alignCls}" onclick="openSettings()" title="點擊開啟設定">${centerTxt}</div>${rightHtml}`;
 }
 
 function render() {
-  if (!navigator.onLine && currentView === "stock") {
-    currentView = "year";
-  }
+  if (!navigator.onLine && currentView === "stock") currentView = "year";
   if (currentView === "auto") {
-    currentView = (navigator.onLine && isMarketHours()) ? "stock" : "year";
+    const { mode } = getScheduledTargetMode();
+    currentView = (mode === "stock" && !navigator.onLine) ? "year" : (mode === "month_cal" ? "three" : (mode === "stock" ? "stock" : "year"));
   }
   applyVisualPrefs();
-  updateTopBar();
+  renderTopBar();
   const root = document.getElementById("view-root");
   if (currentView === "three") renderThreeMonthView(root);
   else if (currentView === "stock") renderStockView(root);
   else renderYearView(root);
 }
 
-// 三頁式實機設定面板（完全對應 app.lua 選項）
+// 五分頁設定面板
 let activeTab = 1;
-function openSettings() {
-  document.getElementById("settings-mask").classList.add("show");
-  renderSettingsDialog();
-}
+function openSettings() { document.getElementById("settings-mask").classList.add("show"); renderSettingsDialog(); }
 function closeSettings(applyFull = true) {
   document.getElementById("settings-mask").classList.remove("show");
-  if (applyFull) {
-    flashScreen();
-    render();
-    scheduleStockTimer();
-  }
+  if (applyFull) { flashScreen(); render(); scheduleStockTimer(); }
 }
-function switchTab(n) {
-  activeTab = n;
-  renderSettingsDialog();
+function quickSwitchMode(m) {
+  document.getElementById("settings-mask").classList.remove("show");
+  if (m === "stock") goStock(true);
+  else if (m === "three") { const n = new Date(); openThreeMonth(n.getFullYear(), n.getMonth() + 1); }
+  else { manualOverride = true; goYear(); }
 }
+function switchTab(n) { activeTab = n; renderSettingsDialog(); }
 function cycleVal(key, list, reFetch = false) {
   const p = getPrefs();
-  const idx = list.indexOf(p[key]);
-  const next = list[(idx + 1) % list.length];
+  const next = list[(list.indexOf(p[key]) + 1) % list.length];
   setOverride(key, next);
-  applyVisualPrefs();
-  renderSettingsDialog();
-  render();
+  if (key === "wx_temp_mode" || key === "wx_show_sky" || key === "wx_show_humidity" || key === "wx_show_rain" || key === "top_show_loc") {
+    weatherCache.fetchedAt = 0;
+    getWeatherText(true);
+  }
+  applyVisualPrefs(); renderSettingsDialog(); render();
   if (reFetch) scheduleStockTimer();
+}
+function toggleBool(key) {
+  const p = getPrefs();
+  setOverride(key, !(p[key] !== false));
+  if (["wx_show_sky", "wx_show_humidity", "wx_show_rain", "top_show_loc"].includes(key)) {
+    weatherCache.fetchedAt = 0;
+    getWeatherText(true);
+  }
+  applyVisualPrefs(); renderSettingsDialog(); render();
 }
 function editWebSlot(idx) {
   const p = getPrefs();
@@ -919,153 +1212,295 @@ function editWebSlot(idx) {
       const nextSlots = [...(p.custom_slots || DEFAULT_PREFS.custom_slots)];
       nextSlots[idx] = norm.code;
       setOverride("custom_slots", nextSlots);
-      renderSettingsDialog();
-      render();
+      renderSettingsDialog(); render();
+    }
+  }
+}
+function editWebTime(key, title) {
+  const p = getPrefs();
+  const ans = prompt(`${title} (24時制 HH:MM，例: 09:00 或 2130)`, p[key] || "09:00");
+  if (!ans) return;
+  const s = ans.replace("：", ":").trim();
+  const m = s.match(/^(\d{1,2}):?(\d{2})$/);
+  if (m) {
+    const h = parseInt(m[1], 10), mn = parseInt(m[2], 10);
+    if (h >= 0 && h <= 23 && mn >= 0 && mn <= 59) {
+      setOverride(key, `${String(h).padStart(2,"0")}:${String(mn).padStart(2,"0")}`);
+      renderSettingsDialog(); render();
     }
   }
 }
 function resetWebOverrides() {
   LOCAL_OVERRIDES = {};
   try { localStorage.removeItem("twstock_web_overrides"); } catch (e) {}
-  applyVisualPrefs();
+  weatherCache.fetchedAt = 0;
+  getWeatherText(true);
+  applyVisualPrefs(); renderSettingsDialog(); render();
+}
+
+let pickerCity = null;
+function openLocPicker() {
+  pickerCity = null;
+  document.getElementById("loc-mask").classList.add("show");
+  renderLocPicker();
+}
+function closeLocPicker() {
+  document.getElementById("loc-mask").classList.remove("show");
+}
+function selectDistrict(city, d) {
+  setOverride("wx_city", city);
+  setOverride("wx_dist", d[0]);
+  setOverride("wx_lat", d[1]);
+  setOverride("wx_lon", d[2]);
+  weatherCache.fetchedAt = 0;
+  closeLocPicker();
+  getWeatherText(true);
   renderSettingsDialog();
   render();
+}
+function renderLocPicker() {
+  const p = getPrefs();
+  const titleEl = document.getElementById("loc-title");
+  const bodyEl = document.getElementById("loc-body");
+  if (!pickerCity) {
+    titleEl.textContent = `選擇縣市 (${p.wx_city} ${p.wx_dist})`;
+    let html = `<div class="btn-row-3">`;
+    TW_LOCATIONS.forEach((entry, idx) => {
+      const act = p.wx_city === entry.city ? "active" : "";
+      html += `<button class="dlg-btn ${act}" onclick="pickerCity=TW_LOCATIONS[${idx}]; renderLocPicker()">${entry.city}</button>`;
+    });
+    html += `</div><button class="dlg-btn primary" onclick="closeLocPicker()">返回</button>`;
+    bodyEl.innerHTML = html;
+  } else {
+    titleEl.textContent = `選擇行政區：${pickerCity.city}`;
+    let html = `<div class="btn-row-3">`;
+    pickerCity.dists.forEach((d, idx) => {
+      const act = (p.wx_city === pickerCity.city && p.wx_dist === d[0]) ? "active" : "";
+      html += `<button class="dlg-btn ${act}" onclick="selectDistrict('${pickerCity.city}', pickerCity.dists[${idx}])">${d[0]}</button>`;
+    });
+    html += `</div><div class="btn-row"><button class="dlg-btn" onclick="pickerCity=null; renderLocPicker()">換縣市</button><button class="dlg-btn primary" onclick="closeLocPicker()">關閉</button></div>`;
+    bodyEl.innerHTML = html;
+  }
 }
 
 function renderSettingsDialog() {
   const p = getPrefs();
-  [1, 2, 3].forEach(n => {
+  [1, 2, 3, 4, 5].forEach(n => {
     document.getElementById(`tab-${n}`).className = `dlg-btn ${activeTab === n ? "active" : ""}`;
   });
   const styleNames = { high_contrast: "粗黑+底色", pure_black: "純黑框", classic: "灰字" };
   const bgNames = { 0xFF: "無", 0xDD: "淺", 0xCC: "中淺", 0xBB: "中", 0xAA: "中深", 0x99: "深" };
   const fgNames = { 0x00: "純黑", 0x33: "深灰", 0x55: "灰" };
+  const tempNames = { now: "目前氣溫", range: "高低區間", both: "目前+區間", off: "關" };
+  const sDaysNames = { weekdays: "一~五(避假)", weekdays_all: "一~五(含假)", daily: "每天", off: "關閉時段" };
+  const sModeNames = { stock: "看盤", year_cal: "年曆", month_cal: "月曆", rotate: "自動輪替" };
+  const rotNames = { all: "看盤/年/月", cal_only: "年曆/月曆", stock_year: "看盤/年曆", stock_month: "看盤/月曆" };
   const body = document.getElementById("dlg-body");
 
   if (activeTab === 1) {
     body.innerHTML = `
       <div class="btn-row">
-        <button class="dlg-btn" onclick="cycleVal('style_mode',['high_contrast','pure_black','classic'])">風格：${styleNames[p.style_mode] || p.style_mode}</button>
-        <button class="dlg-btn" onclick="cycleVal('cal_bold',[true,false])">粗體：${p.cal_bold ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('top_show_date')">頂列日期：${p.top_show_date !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('top_show_wday')">頂列星期：${p.top_show_wday !== false ? "開" : "關"}</button>
       </div>
       <div class="btn-row">
-        <button class="dlg-btn" onclick="cycleVal('text_scale',[90,100,110,120])">文字大小：${p.text_scale}%</button>
-        <button class="dlg-btn" onclick="cycleVal('wd_style',['zh','en'])">星期樣式：${p.wd_style === "en" ? "SMTWTFS" : "日一二"}</button>
+        <button class="dlg-btn" onclick="toggleBool('top_show_time')">頂列時間：${p.top_show_time !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="cycleVal('top_font_size',[15,17,19,21,23,25])">頂列字級：${p.top_font_size || 19}</button>
       </div>
       <div class="btn-row">
-        <button class="dlg-btn" onclick="cycleVal('show_wd_header',[true,false])">三月星期列：${p.show_wd_header !== false ? "開" : "關"}</button>
-        <button class="dlg-btn" onclick="cycleVal('year_wd_header',[false,true])">年曆星期列：${p.year_wd_header ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="cycleVal('top_align',['true_center','fill_center'])">頂列對齊：${(p.top_align || 'true_center') === 'true_center' ? '畫面正中' : '可用區置中'}</button>
+        <button class="dlg-btn" onclick="toggleBool('top_show_left')">左上切換鈕：${p.top_show_left !== false ? "開" : "關"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="toggleBool('top_show_exit')">右上退出鈕：${p.top_show_exit ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('top_show_loc')">頂列地名：${p.top_show_loc ? "開" : "關"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="openLocPicker()">地點：${(p.wx_city || "").replace(/[市縣]$/,"")} ${p.wx_dist || ""}</button>
+        <button class="dlg-btn" onclick="cycleVal('wx_temp_mode',['now','range','both','off'])">氣溫：${tempNames[p.wx_temp_mode || 'now']}</button>
+      </div>
+      <div class="btn-row-3">
+        <button class="dlg-btn" onclick="toggleBool('wx_show_sky')">晴陰：${p.wx_show_sky !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('wx_show_humidity')">濕度：${p.wx_show_humidity ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('wx_show_rain')">降雨：${p.wx_show_rain !== false ? "開" : "關"}</button>
+      </div>`;
+  } else if (activeTab === 2) {
+    body.innerHTML = `
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('style_mode',['high_contrast','pure_black','classic'])">假日樣式：${styleNames[p.style_mode] || p.style_mode}</button>
+        <button class="dlg-btn" onclick="toggleBool('cal_bold')">數字加粗：${p.cal_bold ? "開" : "關"}</button>
       </div>
       <div class="btn-row">
         <button class="dlg-btn" onclick="cycleVal('wknd_bg_hex',[0xFF,0xDD,0xCC,0xBB,0xAA,0x99])">週末底色：${bgNames[p.wknd_bg_hex] || "0x" + p.wknd_bg_hex.toString(16).toUpperCase()}</button>
         <button class="dlg-btn" onclick="cycleVal('wknd_fg_hex',[0x00,0x33,0x55])">週末字色：${fgNames[p.wknd_fg_hex] || "0x" + p.wknd_fg_hex.toString(16).toUpperCase()}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('text_scale',[90,100,110,120])">整體縮放：${p.text_scale}%</button>
+        <button class="dlg-btn" onclick="cycleVal('wd_style',['zh','en'])">星期格式：${p.wd_style === "en" ? "SMTWTFS" : "日一二"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="toggleBool('show_wd_header')">放大月星期欄：${p.show_wd_header !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('year_wd_header')">全年星期欄：${p.year_wd_header ? "開" : "關"}</button>
       </div>`;
-  } else if (activeTab === 2) {
+  } else if (activeTab === 3) {
     const slots = p.custom_slots || DEFAULT_PREFS.custom_slots;
-    let extra = "";
-    if (p.stock_layout === "quad") {
-      extra = `<div class="btn-row">
-        <button class="dlg-btn" onclick="editWebSlot(1)">第3格：${slots[1]}</button>
-        <button class="dlg-btn" onclick="editWebSlot(2)">第4格：${slots[2]}</button>
-      </div>`;
-    }
+    let extra = p.stock_layout === "quad"
+      ? `<div class="btn-row"><button class="dlg-btn" onclick="editWebSlot(1)">第3格：${slots[1]}</button><button class="dlg-btn" onclick="editWebSlot(2)">第4格：${slots[2]}</button></div>`
+      : "";
     body.innerHTML = `
       <div class="btn-row">
-        <button class="dlg-btn" onclick="cycleVal('stock_layout',['dual','quad'],true)">版面：${p.stock_layout === "quad" ? "四分割(4格)" : "雙分割(2格)"}</button>
+        <button class="dlg-btn" onclick="cycleVal('stock_layout',['dual','quad'],true)">股票格數：${p.stock_layout === "quad" ? "4格(田字)" : "2格(上下)"}</button>
         <button class="dlg-btn" onclick="cycleVal('stock_refresh_min',[1,3,5,10,15],true)">報價更新：${p.stock_refresh_min}分</button>
       </div>
       <div class="btn-row">
-        <button class="dlg-btn disabled">第1格：${CFG.fixedCode} (鎖定)</button>
+        <button class="dlg-btn disabled">第1格：${CFG.fixedCode} (固定)</button>
         <button class="dlg-btn" onclick="editWebSlot(0)">第2格：${slots[0]}</button>
-      </div>${extra}`;
+      </div>${extra}
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="toggleBool('stock_show_updated')">更新時間：${p.stock_show_updated !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('stock_show_hint')">底部說明：${p.stock_show_hint !== false ? "開" : "關"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('chart_full_day',[true,false])">時間軸：${p.chart_full_day !== false ? "全日固定" : "撐滿全寬"}</button>
+        <button class="dlg-btn" onclick="cycleVal('chart_sym_y',[true,false])">平盤置中：${p.chart_sym_y !== false ? "對稱置中" : "緊貼高低"}</button>
+      </div>
+      <div class="btn-row-3">
+        <button class="dlg-btn" onclick="toggleBool('chart_show_yaxis')">左刻度：${p.chart_show_yaxis !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('chart_show_xaxis')">底時間：${p.chart_show_xaxis !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('chart_show_grid')">格線：${p.chart_show_grid !== false ? "開" : "關"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="toggleBool('chart_show_hl')">高低標註：${p.chart_show_hl !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="toggleBool('chart_show_vol')">底部成交量：${p.chart_show_vol !== false ? "開" : "關"}</button>
+      </div>`;
+  } else if (activeTab === 4) {
+    body.innerHTML = `
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="editWebTime('sched_start','主時段開始')">主時段開始：${p.sched_start || "09:00"}</button>
+        <button class="dlg-btn" onclick="editWebTime('sched_end','主時段結束')">主時段結束：${p.sched_end || "13:30"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('sched_days',['weekdays','weekdays_all','daily','off'])">適用日：${sDaysNames[p.sched_days || 'weekdays']}</button>
+        <button class="dlg-btn" onclick="cycleVal('sched_mode',['stock','year_cal','month_cal','rotate'])">主時段：${sModeNames[p.sched_mode || 'stock']}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('other_mode',['year_cal','month_cal','stock','rotate'])">其他時間：${sModeNames[p.other_mode || 'year_cal']}</button>
+        <button class="dlg-btn" onclick="cycleVal('idle_return_sec',[0,30,60,120,300,600])">閒置回排程：${p.idle_return_sec > 0 ? p.idle_return_sec + "秒" : "不自動回"}</button>
+      </div>
+      <div class="btn-row">
+        <button class="dlg-btn" onclick="cycleVal('rotate_set',['all','cal_only','stock_year','stock_month'])">輪替頁面：${rotNames[p.rotate_set || 'all']}</button>
+        <button class="dlg-btn" onclick="cycleVal('rotate_min',[1,3,5,10,15,30,60])">輪替間隔：${p.rotate_min || 5}分</button>
+      </div>`;
   } else {
     body.innerHTML = `
       <div class="btn-row">
         <button class="dlg-btn" onclick="cycleVal('weather_refresh_min',[15,30,60,120])">天氣更新：${p.weather_refresh_min}分</button>
-        <button class="dlg-btn" onclick="cycleVal('nav_return_sec',[30,60,120,300])">回今天：${p.nav_return_sec}秒</button>
+        <button class="dlg-btn" onclick="cycleVal('nav_return_sec',[30,60,120,300])">翻頁回今天：${p.nav_return_sec}秒</button>
       </div>
       <div class="btn-row">
-        <button class="dlg-btn" onclick="getWeatherText(true); ensureYearHolidays(new Date().getFullYear(),true); closeSettings(true)">刷新天氣假日</button>
-        <button class="dlg-btn" onclick="resetWebOverrides()">跟隨 app.lua 預設</button>
+        <button class="dlg-btn" onclick="weatherCache.fetchedAt=0; getWeatherText(true); ensureYearHolidays(new Date().getFullYear(),true); closeSettings(true)">立即刷新天氣假日</button>
+        <button class="dlg-btn" onclick="resetWebOverrides()">跟隨 app.lua</button>
       </div>`;
   }
   document.getElementById("sync-detail").textContent =
-    `app.lua 狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | 座標 ${CFG.lat}, ${CFG.lon}`;
+    `app.lua 狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | ${p.wx_city} ${p.wx_dist}`;
 }
 
 function scheduleStockTimer() {
   if (stockTimer) clearInterval(stockTimer);
   const ms = Math.max(60, (getPrefs().stock_refresh_min || 5) * 60) * 1000;
-  stockTimer = setInterval(() => {
-    if (currentView === "stock" && navigator.onLine) render();
-  }, ms);
+  stockTimer = setInterval(() => { if (currentView === "stock" && navigator.onLine) render(); }, ms);
 }
 
-// 鍵盤左右鍵切換年/月（對應 Voyage 實體翻頁鍵）
 document.addEventListener("keydown", (e) => {
-  if (document.getElementById("settings-mask").classList.contains("show")) return;
+  if (document.getElementById("settings-mask").classList.contains("show") || document.getElementById("loc-mask").classList.contains("show")) return;
   const dir = (e.key === "ArrowRight" || e.key === "PageDown") ? 1 : ((e.key === "ArrowLeft" || e.key === "PageUp") ? -1 : 0);
   if (!dir) return;
   const now = new Date();
   if (currentView === "year") {
     const y = Math.max(2000, Math.min(2100, (yearView || now.getFullYear()) + dir));
     yearView = (y !== now.getFullYear()) ? y : null;
-    navAwaySeconds = 0;
-    render();
+    navAwaySeconds = 0; render();
   } else if (currentView === "three") {
     const [ny, nm] = shiftMonth(focusYear, focusMonth, dir);
     if (ny >= 2000 && ny <= 2100) openThreeMonth(ny, nm);
   }
 });
 
-window.addEventListener("offline", () => { if (currentView === "stock") goYear(); else updateTopBar(); });
+window.addEventListener("offline", () => { if (currentView === "stock") goYear(); else renderTopBar(); });
 window.addEventListener("online", () => { getWeatherText(true); render(); });
 
 (async function init() {
   const now = new Date();
   ensureYearHolidays(now.getFullYear());
   ensureYearHolidays(now.getFullYear() + 1);
-  lastMarketState = isMarketHours();
+  const initSched = getScheduledTargetMode();
+  lastSchedState = initSched.inSched;
   render();
-  getWeatherText(true);
   await syncFromAppLua(true);
+  await getWeatherText(true);
   scheduleStockTimer();
 
   setInterval(() => {
-    const inMkt = isMarketHours() && navigator.onLine;
-    if (lastMarketState === true && !inMkt) {
-      lastMarketState = false;
-      manualOverride = false;
-      goYear();
-      return;
-    }
-    lastMarketState = inMkt;
+    const p = getPrefs();
+    const { mode, inSched } = getScheduledTargetMode();
+    const online = navigator.onLine;
+    const nowSec = Math.floor(Date.now() / 1000);
 
-    if (inMkt && !manualOverride && currentView !== "stock") {
-      idleSeconds++;
-      if (idleSeconds >= CFG.idleLimitSec) {
-        goStock(false);
-        return;
+    if (lastSchedState !== null && lastSchedState !== inSched) {
+      manualOverride = false; rotateIdx = 0; lastRotateAt = 0;
+    }
+    lastSchedState = inSched;
+
+    if (!online && currentView === "stock") { goYear(); return; }
+
+    if (!manualOverride) {
+      if (mode === "rotate") {
+        const rotList = (p.rotate_set === "cal_only") ? ["year", "three"]
+          : (p.rotate_set === "stock_year") ? (online ? ["stock", "year"] : ["year"])
+          : (p.rotate_set === "stock_month") ? (online ? ["stock", "three"] : ["three"])
+          : (online ? ["stock", "year", "three"] : ["year", "three"]);
+        const rotSec = Math.max(60, (p.rotate_min || 5) * 60);
+        if (!rotList.includes(currentView) || (nowSec - lastRotateAt) >= rotSec) {
+          rotateIdx = (rotateIdx + 1) % rotList.length;
+          lastRotateAt = nowSec;
+          const nextV = rotList[rotateIdx];
+          if (currentView !== nextV) {
+            currentView = nextV;
+            if (nextV === "three") { const n = new Date(); focusYear = n.getFullYear(); focusMonth = n.getMonth() + 1; }
+            flashScreen(); render(); return;
+          }
+        }
+      } else {
+        const desiredV = mode === "stock" ? (online ? "stock" : "year") : (mode === "month_cal" ? "three" : "year");
+        if (currentView !== desiredV) {
+          currentView = desiredV;
+          if (desiredV === "three") { const n = new Date(); focusYear = n.getFullYear(); focusMonth = n.getMonth() + 1; }
+          flashScreen(); render(); return;
+        }
       }
     }
 
-    const p = getPrefs();
+    const idleLim = p.idle_return_sec !== undefined ? p.idle_return_sec : CFG.idleLimitSec;
+    if (idleLim > 0 && !document.getElementById("settings-mask").classList.contains("show")) {
+      const desiredV = mode === "stock" ? (online ? "stock" : "year") : (mode === "month_cal" ? "three" : "year");
+      if (manualOverride || (mode !== "rotate" && currentView !== desiredV)) {
+        idleSeconds++;
+        if (idleSeconds >= idleLim) { manualOverride = false; idleSeconds = 0; currentView = "auto"; render(); return; }
+      }
+    }
+
     const n = new Date();
     const isAway = (currentView === "year" && yearView && yearView !== n.getFullYear()) ||
                    (currentView === "three" && (focusYear !== n.getFullYear() || focusMonth !== n.getMonth() + 1));
     if (isAway && !document.getElementById("settings-mask").classList.contains("show")) {
       navAwaySeconds++;
       if (navAwaySeconds >= (p.nav_return_sec || 60)) {
-        yearView = null;
-        focusYear = n.getFullYear();
-        focusMonth = n.getMonth() + 1;
-        navAwaySeconds = 0;
-        render();
-        return;
+        yearView = null; focusYear = n.getFullYear(); focusMonth = n.getMonth() + 1; navAwaySeconds = 0; render(); return;
       }
     }
 
-    updateTopBar();
+    renderTopBar();
   }, 1000);
 
   setInterval(() => {
@@ -1075,5 +1510,4 @@ window.addEventListener("online", () => { getWeatherText(true); render(); });
 })();
 </script>
 </body>
-
 </html>
