@@ -207,6 +207,21 @@
 </div>
 
 <script>
+
+const WEB_LOG_KEY = "twstock_web_log_v1";
+let webTraceEnabled = false;
+function appendWebLog(level, msg) {
+  const line = `${new Date().toTimeString().slice(0,8)} [${level}] ${String(msg)}`;
+  if (level !== "ERROR" && !webTraceEnabled) return;
+  try {
+    let cur = localStorage.getItem(WEB_LOG_KEY) || "";
+    cur = (cur ? cur + "\n" : "") + line;
+    if (cur.length > 40000) cur = cur.slice(-30000);
+    localStorage.setItem(WEB_LOG_KEY, cur);
+  } catch (e) {}
+}
+window.addEventListener("error", (ev) => appendWebLog("ERROR", ev.message || "script error"));
+
 const APP_LUA_URLS = [
   "./app.lua",
   "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/app.lua"
@@ -249,6 +264,8 @@ const DEFAULT_PREFS = {
   stock_layout: "dual",
   custom_slots: ["0050.TW", "2330.TW", "AAPL"],
   stock_refresh_sec: 15,
+  eink_sim: true,
+  eink_contrast: 105,
   stock_refresh_min: 5,
   stock_show_updated: true,
   stock_show_hint: true,
@@ -484,7 +501,7 @@ async function syncFromAppLua(forceRender = false) {
       "top_show_exit", "top_show_loc", "wx_show_sky", "wx_show_humidity", "wx_show_rain",
       "stock_show_updated", "stock_show_hint", "chart_full_day", "chart_sym_y",
       "chart_show_yaxis", "chart_show_xaxis", "chart_show_grid", "chart_show_hl",
-      "chart_show_vol", "show_wd_header", "year_wd_header"
+      "chart_show_vol", "show_wd_header", "year_wd_header", "eink_sim"
     ];
     boolKeys.forEach(k => { const bv = boolVal(k); if (bv !== null) LUA_PREFS[k] = bv; });
 
@@ -526,6 +543,8 @@ function applyVisualPrefs() {
   appEl.classList.remove("style-pure", "style-classic");
   if (p.style_mode === "pure_black") appEl.classList.add("style-pure");
   if (p.style_mode === "classic") appEl.classList.add("style-classic");
+  const isEink = (p.eink_sim !== false);
+  appEl.style.filter = isEink ? "grayscale(100%) contrast(1.08) brightness(0.98)" : "none";
 }
 
 function formatTime12(d) {
@@ -1418,7 +1437,7 @@ function renderSettingsDialog() {
     body.innerHTML = `
       <div class="btn-row">
         <button class="dlg-btn" onclick="cycleVal('weather_refresh_min',[15,30,60,120])">天氣更新：${p.weather_refresh_min}分</button>
-        <button class="dlg-btn" onclick="cycleVal('nav_return_sec',[30,60,120,300])">翻頁回今天：${p.nav_return_sec}秒</button>
+        <button class="dlg-btn" onclick="toggleBool('eink_sim')">電子紙模擬：${p.eink_sim !== false ? "開" : "關"}</button>
       </div>
       <div class="btn-row">
         <button class="dlg-btn" onclick="weatherCache.fetchedAt=0; getWeatherText(true); ensureYearHolidays(new Date().getFullYear(),true); closeSettings(true)">立即刷新天氣假日</button>
