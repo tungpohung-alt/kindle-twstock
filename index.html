@@ -213,6 +213,7 @@ const APP_LUA_URLS = [
 ];
 
 let CFG = {
+  version: "v1.10.8",
   openMins: 9 * 60,
   closeMins: 13 * 60 + 30,
   weekdaysOnly: true,
@@ -247,6 +248,7 @@ const DEFAULT_PREFS = {
   wx_show_rain: true,
   stock_layout: "dual",
   custom_slots: ["0050.TW", "2330.TW", "AAPL"],
+  stock_refresh_sec: 15,
   stock_refresh_min: 5,
   stock_show_updated: true,
   stock_show_hint: true,
@@ -452,6 +454,9 @@ async function syncFromAppLua(forceRender = false) {
   if (lua === lastLuaText) { renderTopBar(); return; }
   lastLuaText = lua;
 
+  const verM = lua.match(/APP_VERSION\s*=\s*"([^"]+)"/);
+  if (verM) CFG.version = verM[1];
+
   const oh = lua.match(/OPEN_HOUR\s*,\s*OPEN_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
   if (oh) CFG.openMins = parseInt(oh[1], 10) * 60 + parseInt(oh[2], 10);
   const ch = lua.match(/CLOSE_HOUR\s*,\s*CLOSE_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
@@ -486,7 +491,7 @@ async function syncFromAppLua(forceRender = false) {
     const strKeys = ["style_mode", "top_align", "wx_city", "wx_dist", "wx_temp_mode", "stock_layout", "chart_hl_mode", "sched_days", "sched_start", "sched_end", "sched_mode", "other_mode", "rotate_set", "wd_style"];
     strKeys.forEach(k => { const sv = strVal(k); if (sv !== null) LUA_PREFS[k] = sv; });
 
-    const numKeys = ["text_scale", "wknd_fg_hex", "wknd_bg_hex", "top_font_size", "stock_refresh_min", "rotate_min", "idle_return_sec", "weather_refresh_min", "nav_return_sec"];
+    const numKeys = ["text_scale", "wknd_fg_hex", "wknd_bg_hex", "top_font_size", "stock_refresh_sec", "stock_refresh_min", "rotate_min", "idle_return_sec", "weather_refresh_min", "nav_return_sec"];
     numKeys.forEach(k => { const nv = numVal(k); if (nv !== null) LUA_PREFS[k] = nv; });
 
     const latV = fltVal("wx_lat"); if (latV !== null) LUA_PREFS.wx_lat = latV;
@@ -1420,8 +1425,10 @@ function renderSettingsDialog() {
         <button class="dlg-btn" onclick="resetWebOverrides()">跟隨 app.lua</button>
       </div>`;
   }
+  const vTag = CFG.version ? ` [${CFG.version}]` : "";
+  document.getElementById("dlg-title").textContent = `設定${vTag} (自動同步 app.lua)`;
   document.getElementById("sync-detail").textContent =
-    `app.lua 狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | ${p.wx_city} ${p.wx_dist}`;
+    `${CFG.version ? CFG.version + " | " : ""}app.lua 狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | ${p.wx_city} ${p.wx_dist}`;
 }
 
 function scheduleStockTimer() {
