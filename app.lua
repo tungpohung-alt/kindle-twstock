@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.10.3 (Kindle Voyage / KOReader 精簡自訂排程版)
+-- twstock.koplugin | v1.10.5 (Kindle Voyage / KOReader 精簡自訂排程版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -29,7 +29,7 @@ local ok_sock, socket = pcall(require, "socket")
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.10.3"
+local APP_VERSION = "v1.10.5"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -69,7 +69,15 @@ local DEFAULT_PREFS = {
     top_show_date       = true,            -- 頂列日期 (12/14)
     top_show_wday       = true,            -- 頂列星期 ((一))
     top_show_time       = true,            -- 頂列時間 (08:05 AM)
+    top_show_left       = true,            -- 左上切換鈕（看盤/年曆）
     top_show_exit       = false,           -- 右上退出鈕（預設收進「設定 -> 系統」）
+    top_font_size       = 19,              -- 頂部狀態列字級 (15 ~ 25)
+    top_align           = "true_center",   -- "true_center"(畫面正中) | "fill_center"(可用區置中)
+    top_show_loc        = false,           -- 頂列顯示行政區地名 (如 苓雅區)
+    wx_city             = "高雄市",         -- 台灣縣市
+    wx_dist             = "苓雅區",         -- 行政區/鄉鎮
+    wx_lat              = 22.6273,         -- 緯度（選地區時自動更新）
+    wx_lon              = 120.3125,        -- 經度（選地區時自動更新）
     wx_temp_mode        = "now",           -- "now"(22°C) | "range"(22-28°C) | "both"(22°C(22-28)) | "off"
     wx_show_sky         = true,            -- 天氣晴/多雲/陰文字
     wx_show_humidity    = false,           -- 空氣濕度 (濕68%)
@@ -139,6 +147,8 @@ local WDAY_EN = { "S", "M", "T", "W", "T", "F", "S" }
 local OPTS = {
     style_mode          = { "high_contrast", "pure_black", "classic" },
     cal_font_size       = { 17, 18, 19, 20, 21, 22 },
+    top_font_size       = { 15, 17, 19, 21, 23, 25 },
+    top_align           = { "true_center", "fill_center" },
     three_focus_size    = { 20, 22, 23, 24, 26 },
     three_other_size    = { 18, 19, 20, 22, 24 },
     wknd_fg_hex         = { 0x00, 0x33, 0x55 },
@@ -172,6 +182,7 @@ local LABELS = {
     s_days  = { weekdays = "一~五(避假)", weekdays_all = "一~五(含假)", daily = "每天", off = "關閉時段" },
     s_mode  = { stock = "看盤", year_cal = "年曆", month_cal = "月曆", rotate = "自動輪替" },
     rot_set = { all = "看盤/年/月", cal_only = "年曆/月曆", stock_year = "看盤/年曆", stock_month = "看盤/月曆" },
+    t_align = { true_center = "畫面正中", fill_center = "可用區置中" },
 }
 
 local ROTATE_LISTS = {
@@ -197,6 +208,117 @@ local WEATHER_TEXT = {
     [80] = "陣雨", [81] = "陣雨", [82] = "陣雨",
     [95] = "雷雨", [96] = "雷雨", [99] = "雷雨",
 }
+
+-- 台灣 22 縣市與主要行政區座標表（離線兩層快選；另支援線上搜尋其他鄉鎮或手動輸入經緯度）
+local TW_LOCATIONS = {
+    { city = "台北市", dists = {
+        { "中正區", 25.0324, 121.5180 }, { "大同區", 25.0634, 121.5130 }, { "中山區", 25.0685, 121.5335 },
+        { "松山區", 25.0599, 121.5575 }, { "大安區", 25.0267, 121.5435 }, { "萬華區", 25.0294, 121.4970 },
+        { "信義區", 25.0306, 121.5718 }, { "士林區", 25.0928, 121.5246 }, { "北投區", 25.1319, 121.5015 },
+        { "內湖區", 25.0830, 121.5900 }, { "南港區", 25.0546, 121.6070 }, { "文山區", 24.9896, 121.5702 },
+    }},
+    { city = "新北市", dists = {
+        { "板橋區", 25.0119, 121.4638 }, { "三重區", 25.0615, 121.4881 }, { "中和區", 24.9994, 121.4988 },
+        { "永和區", 25.0079, 121.5159 }, { "新莊區", 25.0359, 121.4328 }, { "新店區", 24.9675, 121.5416 },
+        { "土城區", 24.9722, 121.4434 }, { "蘆洲區", 25.0849, 121.4644 }, { "汐止區", 25.0671, 121.6584 },
+        { "樹林區", 24.9907, 121.4205 }, { "淡水區", 25.1695, 121.4408 }, { "林口區", 25.0775, 121.3916 },
+        { "五股區", 25.0828, 121.4381 }, { "泰山區", 25.0588, 121.4310 }, { "鶯歌區", 24.9558, 121.3545 },
+        { "三峽區", 24.9344, 121.3689 }, { "瑞芳區", 25.1091, 121.8058 }, { "金山區", 25.2219, 121.6375 },
+    }},
+    { city = "基隆市", dists = {
+        { "仁愛區", 25.1283, 121.7419 }, { "中正區", 25.1469, 121.7662 }, { "信義區", 25.1301, 121.7652 },
+        { "中山區", 25.1460, 121.7279 }, { "安樂區", 25.1340, 121.7160 }, { "暖暖區", 25.0998, 121.7372 },
+        { "七堵區", 25.0959, 121.7131 },
+    }},
+    { city = "桃園市", dists = {
+        { "桃園區", 24.9936, 121.3010 }, { "中壢區", 24.9537, 121.2257 }, { "平鎮區", 24.9457, 121.2184 },
+        { "八德區", 24.9288, 121.2846 }, { "楊梅區", 24.9078, 121.1458 }, { "蘆竹區", 25.0454, 121.2929 },
+        { "龜山區", 24.9927, 121.3378 }, { "龍潭區", 24.8639, 121.2116 }, { "大溪區", 24.8807, 121.2869 },
+        { "大園區", 25.0644, 121.1966 }, { "觀音區", 25.0358, 121.0825 }, { "新屋區", 24.9722, 121.1060 },
+        { "復興區", 24.8195, 121.3515 },
+    }},
+    { city = "新竹市", dists = {
+        { "東區", 24.8039, 120.9912 }, { "北區", 24.8153, 120.9554 }, { "香山區", 24.7695, 120.9277 },
+    }},
+    { city = "新竹縣", dists = {
+        { "竹北市", 24.8397, 121.0040 }, { "竹東鎮", 24.7364, 121.0919 }, { "新埔鎮", 24.8282, 121.0728 },
+        { "關西鎮", 24.7927, 121.1774 }, { "湖口鄉", 24.9036, 121.0436 }, { "新豐鄉", 24.8994, 120.9850 },
+        { "芎林鄉", 24.7753, 121.0794 }, { "寶山鄉", 24.7604, 120.9877 }, { "北埔鄉", 24.6993, 121.0573 },
+    }},
+    { city = "苗栗縣", dists = {
+        { "苗栗市", 24.5602, 120.8214 }, { "頭份市", 24.6879, 120.9125 }, { "竹南鎮", 24.6857, 120.8780 },
+        { "苑裡鎮", 24.4414, 120.6540 }, { "通霄鎮", 24.4895, 120.6765 }, { "後龍鎮", 24.6164, 120.7897 },
+    }},
+    { city = "台中市", dists = {
+        { "中區", 24.1434, 120.6797 }, { "東區", 24.1367, 120.7034 }, { "南區", 24.1197, 120.6634 },
+        { "西區", 24.1417, 120.6637 }, { "北區", 24.1604, 120.6806 }, { "北屯區", 24.1823, 120.7132 },
+        { "西屯區", 24.1790, 120.6410 }, { "南屯區", 24.1383, 120.6401 }, { "太平區", 24.1264, 120.7185 },
+        { "大里區", 24.0994, 120.6775 }, { "霧峰區", 24.0616, 120.7003 }, { "烏日區", 24.1044, 120.6238 },
+        { "豐原區", 24.2520, 120.7229 }, { "潭子區", 24.2096, 120.7052 }, { "大雅區", 24.2291, 120.6478 },
+        { "沙鹿區", 24.2332, 120.5660 }, { "清水區", 24.2686, 120.5597 }, { "大甲區", 24.3489, 120.6224 },
+    }},
+    { city = "彰化縣", dists = {
+        { "彰化市", 24.0809, 120.5420 }, { "員林市", 23.9591, 120.5746 }, { "鹿港鎮", 24.0569, 120.4354 },
+        { "和美鎮", 24.1107, 120.4981 }, { "溪湖鎮", 23.9624, 120.4793 }, { "田中鎮", 23.8615, 120.5855 },
+    }},
+    { city = "南投縣", dists = {
+        { "南投市", 23.9157, 120.6845 }, { "埔里鎮", 23.9663, 120.9694 }, { "草屯鎮", 23.9776, 120.6844 },
+        { "竹山鎮", 23.7563, 120.6841 }, { "集集鎮", 23.8266, 120.7836 }, { "魚池鄉", 23.8967, 120.9367 },
+    }},
+    { city = "雲林縣", dists = {
+        { "斗六市", 23.7094, 120.5433 }, { "斗南鎮", 23.6793, 120.4793 }, { "虎尾鎮", 23.7082, 120.4313 },
+        { "西螺鎮", 23.7985, 120.4660 }, { "北港鎮", 23.5754, 120.3025 }, { "麥寮鄉", 23.7495, 120.2528 },
+    }},
+    { city = "嘉義市", dists = {
+        { "東區", 23.4801, 120.4648 }, { "西區", 23.4801, 120.4339 },
+    }},
+    { city = "嘉義縣", dists = {
+        { "太保市", 23.4590, 120.3328 }, { "朴子市", 23.4650, 120.2470 }, { "民雄鄉", 23.5515, 120.4285 },
+        { "水上鄉", 23.4281, 120.3979 }, { "中埔鄉", 23.4250, 120.5222 }, { "阿里山鄉", 23.5082, 120.8062 },
+    }},
+    { city = "台南市", dists = {
+        { "中西區", 22.9917, 120.1972 }, { "東區", 22.9804, 120.2241 }, { "南區", 22.9616, 120.1886 },
+        { "北區", 23.0108, 120.2059 }, { "安平區", 22.9964, 120.1645 }, { "安南區", 23.0472, 120.1847 },
+        { "永康區", 23.0260, 120.2570 }, { "歸仁區", 22.9673, 120.2939 }, { "新化區", 23.0385, 120.3108 },
+        { "仁德區", 22.9410, 120.2414 }, { "善化區", 23.1322, 120.2966 }, { "新市區", 23.0789, 120.2951 },
+        { "新營區", 23.3102, 120.3167 }, { "佳里區", 23.1651, 120.1772 }, { "麻豆區", 23.1817, 120.2482 },
+    }},
+    { city = "高雄市", dists = {
+        { "苓雅區", 22.6273, 120.3125 }, { "前鎮區", 22.5880, 120.3177 }, { "三民區", 22.6468, 120.3121 },
+        { "左營區", 22.6881, 120.2930 }, { "鼓山區", 22.6524, 120.2810 }, { "楠梓區", 22.7285, 120.3284 },
+        { "鳳山區", 22.6273, 120.3581 }, { "小港區", 22.5653, 120.3541 }, { "新興區", 22.6311, 120.3065 },
+        { "前金區", 22.6267, 120.2947 }, { "鹽埕區", 22.6247, 120.2830 }, { "旗津區", 22.5934, 120.2693 },
+        { "仁武區", 22.7016, 120.3477 }, { "大寮區", 22.6054, 120.3954 }, { "岡山區", 22.7960, 120.2957 },
+        { "路竹區", 22.8565, 120.2618 }, { "橋頭區", 22.7575, 120.3057 }, { "林園區", 22.5015, 120.3958 },
+        { "大社區", 22.7301, 120.3466 }, { "美濃區", 22.8997, 120.5416 }, { "旗山區", 22.8884, 120.4816 },
+    }},
+    { city = "屏東縣", dists = {
+        { "屏東市", 22.6714, 120.4879 }, { "潮州鎮", 22.5504, 120.5428 }, { "東港鎮", 22.4650, 120.4494 },
+        { "恆春鎮", 22.0040, 120.7439 }, { "萬丹鄉", 22.5898, 120.4847 }, { "內埔鄉", 22.6119, 120.5665 },
+    }},
+    { city = "宜蘭縣", dists = {
+        { "宜蘭市", 24.7570, 121.7530 }, { "羅東鎮", 24.6770, 121.7669 }, { "蘇澳鎮", 24.5947, 121.8427 },
+        { "頭城鎮", 24.8592, 121.8233 }, { "礁溪鄉", 24.8234, 121.7668 }, { "冬山鄉", 24.6345, 121.7922 },
+    }},
+    { city = "花蓮縣", dists = {
+        { "花蓮市", 23.9872, 121.6015 }, { "吉安鄉", 23.9722, 121.5641 }, { "新城鄉", 24.0285, 121.6048 },
+        { "壽豐鄉", 23.8698, 121.5112 }, { "玉里鎮", 23.3365, 121.3164 }, { "瑞穗鄉", 23.4976, 121.3767 },
+    }},
+    { city = "台東縣", dists = {
+        { "台東市", 22.7583, 121.1444 }, { "卑南鄉", 22.7860, 121.1217 }, { "鹿野鄉", 22.9125, 121.1355 },
+        { "關山鎮", 23.0475, 121.1636 }, { "池上鄉", 23.1225, 121.2194 }, { "成功鎮", 23.1003, 121.3795 },
+    }},
+    { city = "澎湖縣", dists = {
+        { "馬公市", 23.5655, 119.5663 }, { "湖西鄉", 23.5833, 119.6596 }, { "白沙鄉", 23.6667, 119.5981 },
+    }},
+    { city = "金門縣", dists = {
+        { "金城鎮", 24.4325, 118.3186 }, { "金湖鎮", 24.4395, 118.4148 }, { "金寧鄉", 24.4567, 118.3347 },
+    }},
+    { city = "連江縣", dists = {
+        { "南竿鄉", 26.1573, 119.9365 }, { "北竿鄉", 26.2244, 119.9977 },
+    }},
+}
+
 
 local function pageKeyEvents()
     return {
@@ -273,6 +395,25 @@ end
 local function formatHexByte(val)
     return string.format("0x%02X", math.max(0, math.min(255, math.floor(val or 0))))
 end
+
+local function urlEncode(str)
+    if type(str) ~= "string" then return "" end
+    return (str:gsub("([^%w%-_%.~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function shortLocationLabel(prefs)
+    local city = prefs.wx_city or ""
+    local dist = prefs.wx_dist or ""
+    if dist == "" then return city end
+    if dist == "東區" or dist == "西區" or dist == "南區" or dist == "北區" or dist == "中區" then
+        local cshort = city:gsub("市$", ""):gsub("縣$", "")
+        return cshort .. dist
+    end
+    return dist
+end
+
 
 local function cycleOption(list, current)
     for i, v in ipairs(list) do
@@ -479,7 +620,11 @@ function App:httpGet(url, no_cache_buster)
     end
     local _, code = https.request{
         url = target,
-        headers = { ["User-Agent"] = "Mozilla/5.0" },
+        headers = {
+            ["User-Agent"] = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36",
+            ["Cache-Control"] = "no-cache",
+            ["Pragma"] = "no-cache",
+        },
         sink = ltn12.sink.table(resp),
     }
     if code == 200 then
@@ -617,6 +762,10 @@ end
 function App:formatWeatherFromData(prefs, wd)
     if not wd then return "離線" end
     local parts = {}
+    if prefs.top_show_loc then
+        local loc = shortLocationLabel(prefs)
+        if loc ~= "" then parts[#parts + 1] = loc end
+    end
     local mode = prefs.wx_temp_mode or "now"
     if mode == "now" and wd.temp then
         parts[#parts + 1] = string.format("%d°C", wd.temp)
@@ -654,9 +803,11 @@ function App:getWeatherText(ctx, force_fetch)
         return self:formatWeatherFromData(prefs, ctx.weather_data)
     end
 
+    local lat = tonumber(prefs.wx_lat) or WEATHER_LAT
+    local lon = tonumber(prefs.wx_lon) or WEATHER_LON
     local url = string.format(
         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%%2FTaipei&forecast_days=1",
-        WEATHER_LAT, WEATHER_LON
+        lat, lon
     )
     local body = self:httpGet(url, true)
     if body and body ~= "" then
@@ -933,8 +1084,17 @@ function App:armNavReset(ctx)
 end
 
 -- 設定面板與觸控防誤觸
+function App:closeLocationDialog(ctx)
+    if ctx.loc_dialog then
+        local d = ctx.loc_dialog
+        ctx.loc_dialog = nil
+        UIManager:close(d)
+    end
+end
+
 function App:closeSettingsDialog(ctx)
     self:unscheduleKey(ctx, "settings_idle")
+    self:closeLocationDialog(ctx)
     if ctx.settings_dialog then
         local d = ctx.settings_dialog
         ctx.settings_dialog = nil
@@ -1128,6 +1288,199 @@ function App:promptEditTime(ctx, pref_key, title_txt)
     if input_dlg.onShowKeyboard then input_dlg:onShowKeyboard() end
 end
 
+
+function App:promptCustomLocation(ctx)
+    local app = self
+    local prefs = app:loadPrefs(ctx)
+    ctx.settings_editing = true
+    local input_dlg
+    input_dlg = InputDialog:new{
+        title = "輸入台灣地名(如 恆春、綠島) 或 緯度,經度",
+        input = string.format("%.4f, %.4f", tonumber(prefs.wx_lat) or WEATHER_LAT, tonumber(prefs.wx_lon) or WEATHER_LON),
+        buttons = {{
+            {
+                text = "取消",
+                callback = function()
+                    UIManager:close(input_dlg)
+                    ctx.settings_editing = false
+                    app:showCityPicker(ctx)
+                end,
+            },
+            {
+                text = "確定",
+                is_enter_default = true,
+                callback = function()
+                    local raw = input_dlg:getInputText() or ""
+                    UIManager:close(input_dlg)
+                    local s = raw:gsub("，", ","):gsub("^%s+", ""):gsub("%s+$", "")
+                    if s ~= "" then
+                        local lat_s, lon_s = s:match("^([%-]?%d+%.?%d*)%s*[,%s]+%s*([%-]?%d+%.?%d*)$")
+                        local lat_n, lon_n = tonumber(lat_s), tonumber(lon_s)
+                        if lat_n and lon_n and lat_n >= -90 and lat_n <= 90 and lon_n >= -180 and lon_n <= 180 then
+                            prefs.wx_city = "自訂"
+                            prefs.wx_dist = string.format("%.2f,%.2f", lat_n, lon_n)
+                            prefs.wx_lat = lat_n
+                            prefs.wx_lon = lon_n
+                            ctx.weather_data = nil
+                            ctx.prefs_dirty = true
+                            app:savePrefs(ctx)
+                            ctx.settings_editing = false
+                            app:showSettingsDialog(ctx)
+                            return
+                        else
+                            -- 線上搜尋台灣地名座標（Open-Meteo Geocoding API）
+                            local geo_url = "https://geocoding-api.open-meteo.com/v1/search?name=" .. urlEncode(s) .. "&count=1&language=zh&countryCode=TW"
+                            local body = app:httpGet(geo_url, true)
+                            local ok, data = pcall(json.decode, body or "")
+                            if ok and data and data.results and data.results[1] and type(data.results[1].latitude) == "number" then
+                                local r = data.results[1]
+                                prefs.wx_city = (type(r.admin1) == "string" and r.admin1 ~= "") and r.admin1 or "台灣"
+                                prefs.wx_dist = (type(r.name) == "string" and r.name ~= "") and r.name or s
+                                prefs.wx_lat = r.latitude
+                                prefs.wx_lon = r.longitude
+                                ctx.weather_data = nil
+                                ctx.prefs_dirty = true
+                                app:savePrefs(ctx)
+                                ctx.settings_editing = false
+                                app:showSettingsDialog(ctx)
+                                return
+                            else
+                                UIManager:show(InfoMessage:new{ text = "查無「" .. s .. "」座標（請確認已連網或直接輸入 緯度,經度）", timeout = 4 })
+                            end
+                        end
+                    end
+                    ctx.settings_editing = false
+                    app:showSettingsDialog(ctx)
+                end,
+            },
+        }},
+    }
+    UIManager:show(input_dlg)
+    if input_dlg.onShowKeyboard then input_dlg:onShowKeyboard() end
+end
+
+function App:showDistrictPicker(ctx, city_entry)
+    local app = self
+    local prefs = app:loadPrefs(ctx)
+    app:closeLocationDialog(ctx)
+    ctx.settings_editing = true
+
+    local rows, cur_row = {}, {}
+    for _, d in ipairs(city_entry.dists) do
+        local is_cur = (prefs.wx_city == city_entry.city and prefs.wx_dist == d[1])
+        cur_row[#cur_row + 1] = {
+            text = is_cur and ("●" .. d[1]) or d[1],
+            callback = function()
+                app:closeLocationDialog(ctx)
+                prefs.wx_city = city_entry.city
+                prefs.wx_dist = d[1]
+                prefs.wx_lat  = d[2]
+                prefs.wx_lon  = d[3]
+                ctx.weather_data = nil
+                ctx.prefs_dirty = true
+                app:savePrefs(ctx)
+                ctx.settings_editing = false
+                app:showSettingsDialog(ctx)
+            end,
+        }
+        if #cur_row == 3 then
+            rows[#rows + 1] = cur_row
+            cur_row = {}
+        end
+    end
+    if #cur_row > 0 then rows[#rows + 1] = cur_row end
+
+    rows[#rows + 1] = {
+        {
+            text = "換其他縣市",
+            callback = function()
+                app:closeLocationDialog(ctx)
+                app:showCityPicker(ctx)
+            end,
+        },
+        {
+            text = "搜尋/輸入座標",
+            callback = function()
+                app:closeLocationDialog(ctx)
+                app:promptCustomLocation(ctx)
+            end,
+        },
+        {
+            text = "返回設定",
+            callback = function()
+                app:closeLocationDialog(ctx)
+                ctx.settings_editing = false
+                app:showSettingsDialog(ctx)
+            end,
+        },
+    }
+
+    local dlg = ButtonDialog:new{
+        title = "選擇行政區：" .. city_entry.city,
+        title_align = "center",
+        tap_close_callback = function()
+            ctx.loc_dialog = nil
+            ctx.settings_editing = false
+            app:onSettingsClosed(ctx)
+        end,
+        buttons = rows,
+    }
+    ctx.loc_dialog = dlg
+    UIManager:show(dlg)
+end
+
+function App:showCityPicker(ctx)
+    local app = self
+    local prefs = app:loadPrefs(ctx)
+    app:closeSettingsDialog(ctx)
+    ctx.settings_editing = true
+
+    local rows, cur_row = {}, {}
+    for _, entry in ipairs(TW_LOCATIONS) do
+        local is_cur = (prefs.wx_city == entry.city)
+        cur_row[#cur_row + 1] = {
+            text = is_cur and ("●" .. entry.city) or entry.city,
+            callback = function()
+                app:closeLocationDialog(ctx)
+                app:showDistrictPicker(ctx, entry)
+            end,
+        }
+        if #cur_row == 3 then
+            rows[#rows + 1] = cur_row
+            cur_row = {}
+        end
+    end
+    cur_row[#cur_row + 1] = {
+        text = "搜尋/座標",
+        callback = function()
+            app:closeLocationDialog(ctx)
+            app:promptCustomLocation(ctx)
+        end,
+    }
+    cur_row[#cur_row + 1] = {
+        text = "返回設定",
+        callback = function()
+            app:closeLocationDialog(ctx)
+            ctx.settings_editing = false
+            app:showSettingsDialog(ctx)
+        end,
+    }
+    rows[#rows + 1] = cur_row
+
+    local dlg = ButtonDialog:new{
+        title = "選擇天氣縣市 (" .. tostring(prefs.wx_city or "") .. " " .. tostring(prefs.wx_dist or "") .. ")",
+        title_align = "center",
+        tap_close_callback = function()
+            ctx.loc_dialog = nil
+            ctx.settings_editing = false
+            app:onSettingsClosed(ctx)
+        end,
+        buttons = rows,
+    }
+    ctx.loc_dialog = dlg
+    UIManager:show(dlg)
+end
+
 -- 五分頁白話設定面板：頂列 / 日曆 / 看盤 / 排程 / 系統
 function App:showSettingsDialog(ctx)
     local app = self
@@ -1190,13 +1543,33 @@ function App:showSettingsDialog(ctx)
         end
 
         local pages = {
-            -- 第 1 頁：頂列（頂部狀態列、天氣細節、看盤底列）
+            -- 第 1 頁：頂列（頂部文字、按鈕開關、對齊與天氣地點/細節）
             {
                 { tog("頂列日期", "top_show_date"), tog("頂列星期", "top_show_wday") },
-                { tog("頂列時間", "top_show_time"), tog("右上退出鈕", "top_show_exit") },
-                { cyc("氣溫顯示", "wx_temp_mode", function(v) return LABELS.wx_temp[v] or v end), tog("晴陰文字", "wx_show_sky") },
-                { tog("空氣濕度", "wx_show_humidity"), tog("降雨機率", "wx_show_rain") },
-                { tog("看盤更新時間", "stock_show_updated"), tog("看盤底部說明", "stock_show_hint") },
+                { tog("頂列時間", "top_show_time"), cyc("頂列字級", "top_font_size") },
+                { cyc("頂列對齊", "top_align", function(v) return LABELS.t_align[v] or v end), tog("左上切換鈕", "top_show_left") },
+                { tog("右上退出鈕", "top_show_exit"), tog("頂列地名", "top_show_loc") },
+                {
+                    {
+                        text = "地點：" .. tostring(prefs.wx_city or ""):gsub("市$", ""):gsub("縣$", "") .. " " .. tostring(prefs.wx_dist or ""),
+                        callback = function()
+                            app:showCityPicker(ctx)
+                        end,
+                    },
+                    cyc("氣溫顯示", "wx_temp_mode", function(v) return LABELS.wx_temp[v] or v end),
+                },
+                { tog("晴陰文字", "wx_show_sky"), tog("空氣濕度", "wx_show_humidity") },
+                { tog("降雨機率", "wx_show_rain"),
+                  {
+                      text = "立即刷新天氣",
+                      callback = function()
+                          ctx.prefs_dirty = false
+                          ctx.weather_data = nil
+                          app:closeSettingsDialog(ctx)
+                          app:getWeatherText(ctx, true)
+                          app:redrawCurrentView(ctx, "full", false)
+                      end,
+                  } },
             },
             -- 第 2 頁：日曆（全年月曆與放大月字級／底色）
             {
@@ -1214,11 +1587,24 @@ function App:showSettingsDialog(ctx)
                       end,
                   } },
             },
-            -- 第 3 頁：看盤（股票版面與自訂代號）
+            -- 第 3 頁：看盤（股票版面、自訂代號、底部開關與手動刷新）
             {
                 { cyc("股票格數", "stock_layout", function(v) return (v == "quad") and "4格(田字)" or "2格(上下)" end, true),
                   cyc("報價更新", "stock_refresh_min", function(v) return v .. "分" end) },
                 { { text = "第1格: ^TWII (固定)", enabled = false, callback = function() end }, slot_btn(1, "第2格: ") },
+                { tog("看盤更新時間", "stock_show_updated"), tog("看盤底部說明", "stock_show_hint") },
+                {
+                    {
+                        text = "立即強制刷新報價",
+                        callback = function()
+                            ctx.prefs_dirty = false
+                            ctx.quote_cache = {}
+                            ctx.quote_fetched_at = 0
+                            app:closeSettingsDialog(ctx)
+                            app:showDashboard(ctx, true, "full", true, false)
+                        end,
+                    },
+                },
             },
             -- 第 4 頁：排程（主時段、其他時間、自動輪替與回排程秒數）
             {
@@ -1278,6 +1664,7 @@ function App:showSettingsDialog(ctx)
                               for k, v in pairs(DEFAULT_PREFS) do
                                   prefs[k] = (type(v) == "table") and { v[1], v[2], v[3] } or v
                               end
+                              ctx.weather_data = nil
                           end, true, true)
                       end,
                   } },
@@ -1292,11 +1679,40 @@ function App:showSettingsDialog(ctx)
             },
         }
         if prefs.stock_layout == "quad" then
-            pages[3][#pages[3] + 1] = { slot_btn(2, "第3格: "), slot_btn(3, "第4格: ") }
+            table.insert(pages[3], 3, { slot_btn(2, "第3格: "), slot_btn(3, "第4格: ") })
         end
 
         local rows = { { tab(1, "頂列"), tab(2, "日曆"), tab(3, "看盤"), tab(4, "排程"), tab(5, "系統") } }
         for _, r in ipairs(pages[page]) do rows[#rows + 1] = r end
+        rows[#rows + 1] = {
+            {
+                text = "切到看盤",
+                callback = function()
+                    ctx.prefs_dirty = false
+                    app:closeSettingsDialog(ctx)
+                    app:showDashboard(ctx, true, "full", true, false)
+                end,
+            },
+            {
+                text = "切到年曆",
+                callback = function()
+                    ctx.prefs_dirty = false
+                    app:closeSettingsDialog(ctx)
+                    ctx.manual_override = true
+                    app:showYearCalendar(ctx, "full", false)
+                end,
+            },
+            {
+                text = "切到月曆",
+                callback = function()
+                    ctx.prefs_dirty = false
+                    app:closeSettingsDialog(ctx)
+                    ctx.manual_override = true
+                    local n = os.date("*t")
+                    app:showThreeMonthCalendar(ctx, n.year, n.month, "full", false)
+                end,
+            },
+        }
         rows[#rows + 1] = { { text = "完成並套用", callback = function() app:finishSettings(ctx) end } }
 
         local dialog = ButtonDialog:new{
@@ -1343,13 +1759,27 @@ function App:showSettingsDialog(ctx)
     end
 end
 
--- 共用 UI 元件：動態頂部狀態列、星期列、日期格、月曆格線、全螢幕外殼
+-- 共用 UI 元件：動態頂部狀態列（支援獨立字級、左右按鈕開關與畫面正中對齊）
+function App:getHeaderHeight(ctx)
+    local sz = self:loadPrefs(ctx).top_font_size or 19
+    local px = math.max(48, math.floor(sz * 2.15 + 10))
+    return Screen:scaleBySize(px)
+end
+
 function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     local prefs = self:loadPrefs(ctx)
     local now = os.date("*t")
     local bar_h = header_h - Screen:scaleBySize(4)
+    local has_left  = (left_label ~= nil and left_label ~= "")
     local has_right = (right_label ~= nil and right_label ~= "")
-    local mid_w = grid_w - btn_w - (has_right and btn_w or 0)
+    local true_center = (prefs.top_align ~= "fill_center")
+
+    local pad_left_span  = (true_center and (not has_left) and has_right)
+    local pad_right_span = (true_center and has_left and (not has_right))
+    local left_used  = (has_left or pad_left_span) and btn_w or 0
+    local right_used = (has_right or pad_right_span) and btn_w or 0
+    local mid_w = math.max(80, grid_w - left_used - right_used)
+    local top_sz = prefs.top_font_size or 19
 
     local function navBtn(txt)
         return FrameContainer:new{
@@ -1357,7 +1787,7 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
             bordersize = Screen:scaleBySize(2), color = Blitbuffer.COLOR_BLACK, background = Blitbuffer.COLOR_WHITE,
             CenterContainer:new{
                 dimen = { w = btn_w, h = bar_h },
-                TextWidget:new{ text = txt, face = getFace(19), bold = true },
+                TextWidget:new{ text = txt, face = getFace(math.min(21, math.max(17, top_sz))), bold = true },
             },
         }
     end
@@ -1390,14 +1820,18 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     end
 
     local bar = HorizontalGroup:new{ align = "center" }
-    table.insert(bar, navBtn(left_label))
+    if has_left then
+        table.insert(bar, navBtn(left_label))
+    elseif pad_left_span then
+        table.insert(bar, HorizontalSpan:new{ width = btn_w })
+    end
     table.insert(bar, FrameContainer:new{
         width = mid_w, height = bar_h, padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE,
         CenterContainer:new{
             dimen = { w = mid_w, h = bar_h },
             TextWidget:new{
                 text = center_text,
-                face = getFace(19),
+                face = getFace(top_sz),
                 bold = prefs.cal_bold,
                 max_width = mid_w - Screen:scaleBySize(8),
             },
@@ -1405,8 +1839,10 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     })
     if has_right then
         table.insert(bar, navBtn(right_label))
+    elseif pad_right_span then
+        table.insert(bar, HorizontalSpan:new{ width = btn_w })
     end
-    return bar, has_right
+    return bar, has_left, has_right
 end
 
 function App:buildWeekdayRow(prefs, cell_w, wk_h, font_sz, c_wknd_fg, c_wknd_bg)
@@ -1482,7 +1918,7 @@ function App:mountView(ctx, opts)
     local app = self
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local top_hit_bottom = opts.pad_y + opts.header_h + Screen:scaleBySize(44)
-    local left_lim  = opts.pad_x + opts.btn_w + Screen:scaleBySize(12)
+    local left_lim  = opts.has_left and (opts.pad_x + opts.btn_w + Screen:scaleBySize(12)) or 0
     local right_lim = opts.has_right and (sw - opts.pad_x - opts.btn_w - Screen:scaleBySize(12)) or sw
 
     local view = InputContainer:new{
@@ -1543,7 +1979,7 @@ function App:mountView(ctx, opts)
         app:wakeFrontlight(ctx)
         local px, py = extractTouchPos(arg, ges)
         if px and py and py <= top_hit_bottom then
-            if px <= left_lim then
+            if opts.has_left and px <= left_lim then
                 if opts.on_left then opts.on_left() end
                 return true
             elseif opts.has_right and px >= right_lim then
@@ -1581,42 +2017,72 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch)
         return ctx.quote_cache[symbol], true
     end
 
-    local body = self:httpGet("https://query1.finance.yahoo.com/v8/finance/chart/" .. symbol .. "?interval=5m&range=1d", false)
-    if body and body ~= "" then
-        local ok, data = pcall(json.decode, body)
-        if ok and data and data.chart and data.chart.result then
-            local res = data.chart.result[1]
-            local meta = res.meta
-            local price, prev = meta.regularMarketPrice, meta.chartPreviousClose
-            if type(price) == "number" and type(prev) == "number" and prev > 0 then
-                local diff = price - prev
-                local pct = (diff / prev) * 100
-                local points = {}
-                local closes = res.indicators and res.indicators.quote and res.indicators.quote[1] and res.indicators.quote[1].close or {}
-                for _, v in ipairs(closes) do
-                    if type(v) == "number" then points[#points + 1] = v end
+    local enc_sym = urlEncode(symbol)
+    local urls = {
+        "https://query1.finance.yahoo.com/v8/finance/chart/" .. enc_sym .. "?interval=1m&range=1d&includePrePost=false",
+        "https://query2.finance.yahoo.com/v8/finance/chart/" .. enc_sym .. "?interval=5m&range=1d&includePrePost=false",
+    }
+
+    for _, url in ipairs(urls) do
+        local body = self:httpGet(url, false)
+        if body and body ~= "" then
+            local ok, data = pcall(json.decode, body)
+            if ok and data and data.chart and data.chart.result and data.chart.result[1] then
+                local res = data.chart.result[1]
+                local meta = res.meta or {}
+                local price = meta.regularMarketPrice
+                local prev  = meta.chartPreviousClose or meta.previousClose
+                if type(price) == "number" and type(prev) == "number" and prev > 0 then
+                    local diff = price - prev
+                    local pct = (diff / prev) * 100
+                    local points = {}
+                    local closes = res.indicators and res.indicators.quote and res.indicators.quote[1] and res.indicators.quote[1].close or {}
+                    for _, v in ipairs(closes) do
+                        if type(v) == "number" then points[#points + 1] = v end
+                    end
+                    if #points == 0 then
+                        points = { prev, price }
+                    elseif math.abs(points[#points] - price) > 0.0001 then
+                        points[#points + 1] = price
+                    end
+                    local high_v, low_v = points[1], points[1]
+                    for _, v in ipairs(points) do
+                        if v > high_v then high_v = v end
+                        if v < low_v then low_v = v end
+                    end
+                    if type(meta.regularMarketDayHigh) == "number" and meta.regularMarketDayHigh > high_v then
+                        high_v = meta.regularMarketDayHigh
+                    end
+                    if type(meta.regularMarketDayLow) == "number" and meta.regularMarketDayLow > 0 and meta.regularMarketDayLow < low_v then
+                        low_v = meta.regularMarketDayLow
+                    end
+                    local m_ts = type(meta.regularMarketTime) == "number" and meta.regularMarketTime or nil
+                    local m_date = m_ts and os.date("%Y-%m-%d", m_ts) or nil
+                    local m_str = m_ts and os.date("%m/%d %H:%M", m_ts) or nil
+                    local q = {
+                        name        = item.name or symbol:gsub("%.TW$", ""),
+                        code        = symbol,
+                        arrow       = (diff >= 0) and "▲" or "▼",
+                        is_up       = (diff >= 0),
+                        price       = string.format("%.2f", price),
+                        change      = string.format("%+.2f (%+.2f%%)", diff, pct),
+                        prev        = prev,
+                        high        = high_v,
+                        low         = low_v,
+                        points      = points,
+                        market_time = m_ts,
+                        market_date = m_date,
+                        market_str  = m_str,
+                    }
+                    ctx.quote_cache[symbol] = q
+                    ctx.quote_fetched_at = os.time()
+                    ctx.quote_updated_str = self:formatTime12(os.date("*t"))
+                    if symbol == FIXED_TWII.code or not ctx.quote_market_date then
+                        ctx.quote_market_date = m_date
+                        ctx.quote_market_str  = m_str
+                    end
+                    return q, true
                 end
-                if #points == 0 then points = { prev, price } end
-                local high_v, low_v = points[1], points[1]
-                for _, v in ipairs(points) do
-                    if v > high_v then high_v = v end
-                    if v < low_v then low_v = v end
-                end
-                local q = {
-                    name   = item.name or symbol:gsub("%.TW$", ""),
-                    code   = symbol,
-                    arrow  = (diff >= 0) and "▲" or "▼",
-                    is_up  = (diff >= 0),
-                    price  = string.format("%.2f", price),
-                    change = string.format("%+.2f (%+.2f%%)", diff, pct),
-                    prev   = prev,
-                    high   = high_v,
-                    low    = low_v,
-                    points = points,
-                }
-                ctx.quote_cache[symbol] = q
-                ctx.quote_updated_str = self:formatTime12(os.date("*t"))
-                return q, true
             end
         end
     end
@@ -1837,13 +2303,22 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
 
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad_x, pad_y = Screen:scaleBySize(10), Screen:scaleBySize(8)
-    local header_h, btn_w = Screen:scaleBySize(48), Screen:scaleBySize(86)
+    local header_h, btn_w = app:getHeaderHeight(ctx), Screen:scaleBySize(86)
     local grid_w = sw - pad_x * 2
     local gap_top = Screen:scaleBySize(6)
 
     local footer_parts = {}
     if prefs.stock_show_updated ~= false then
-        footer_parts[#footer_parts + 1] = "更新 " .. (ctx.quote_updated_str or app:formatTime12(os.date("*t")))
+        local upd = "更新 " .. (ctx.quote_updated_str or app:formatTime12(os.date("*t")))
+        if ctx.quote_market_str then
+            local today_str = os.date("%Y-%m-%d")
+            if ctx.quote_market_date and ctx.quote_market_date ~= today_str then
+                upd = upd .. " (盤 " .. ctx.quote_market_str .. " 延遲/休市)"
+            else
+                upd = upd .. " (盤 " .. ctx.quote_market_str:sub(7) .. ")"
+            end
+        end
+        footer_parts[#footer_parts + 1] = upd
     end
     if prefs.stock_show_hint ~= false then
         footer_parts[#footer_parts + 1] = "虛線=昨收平盤 | 點畫面切年曆"
@@ -1857,8 +2332,9 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         footer_h = footer_w:getSize().h + Screen:scaleBySize(10)
     end
 
+    local left_lbl  = (prefs.top_show_left ~= false) and "年曆" or nil
     local right_lbl = prefs.top_show_exit and "退出" or nil
-    local top_bar, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, "年曆", right_lbl)
+    local top_bar, has_left, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, left_lbl, right_lbl)
 
     local main_group = VerticalGroup:new{ align = "center" }
     table.insert(main_group, top_bar)
@@ -1894,7 +2370,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
 
     app:mountView(ctx, {
         tag = "BodyStock", content = main_group, pad_x = pad_x, pad_y = pad_y,
-        header_h = header_h, btn_w = btn_w, has_right = has_right,
+        header_h = header_h, btn_w = btn_w, has_left = has_left, has_right = has_right,
         refresh_type = app:pickRefreshType(ctx, refresh_type or "full"),
         is_clock_tick = is_clock_tick,
         arm_idle = true,
@@ -1933,7 +2409,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local year = ctx.year_view or now.year
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad_x, pad_y = Screen:scaleBySize(10), Screen:scaleBySize(8)
-    local header_h, btn_w, gap_top = Screen:scaleBySize(50), Screen:scaleBySize(86), Screen:scaleBySize(6)
+    local header_h, btn_w, gap_top = app:getHeaderHeight(ctx), Screen:scaleBySize(86), Screen:scaleBySize(6)
     local grid_w = sw - pad_x * 2
     local grid_h = sh - pad_y * 2 - header_h - gap_top
     local col_gap, row_gap = Screen:scaleBySize(12), Screen:scaleBySize(8)
@@ -1944,8 +2420,9 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
     local yr_wk_h = prefs.year_wd_header and Screen:scaleBySize(16) or 0
     local day_h = math.floor((block_h - title_h - yr_wk_h) / 6)
 
+    local left_lbl  = (prefs.top_show_left ~= false) and "看盤" or nil
     local right_lbl = prefs.top_show_exit and "退出" or nil
-    local top_bar, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, "看盤", right_lbl)
+    local top_bar, has_left, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, left_lbl, right_lbl)
     local main_group = VerticalGroup:new{ align = "left" }
     table.insert(main_group, top_bar)
     table.insert(main_group, VerticalSpan:new{ width = gap_top })
@@ -1995,7 +2472,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
 
     app:mountView(ctx, {
         tag = "BodyYear", content = main_group, pad_x = pad_x, pad_y = pad_y,
-        header_h = header_h, btn_w = btn_w, has_right = has_right,
+        header_h = header_h, btn_w = btn_w, has_left = has_left, has_right = has_right,
         refresh_type = app:pickRefreshType(ctx, refresh_type or "full"),
         is_clock_tick = is_clock_tick,
         with_page_keys = true, arm_idle = true, arm_nav = true,
@@ -2031,12 +2508,14 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
     local now = os.date("*t")
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local pad_x, pad_y = Screen:scaleBySize(10), Screen:scaleBySize(8)
-    local header_h, btn_w, gap_top = Screen:scaleBySize(50), Screen:scaleBySize(86), Screen:scaleBySize(6)
+    local header_h, btn_w, gap_top = app:getHeaderHeight(ctx), Screen:scaleBySize(86), Screen:scaleBySize(6)
     local grid_w = sw - pad_x * 2
     local block_gap = Screen:scaleBySize(8)
     local block_h = math.floor((sh - pad_y * 2 - header_h - gap_top - Screen:scaleBySize(4) - block_gap * 2) / 3)
 
-    local top_bar, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, "看盤", "年曆")
+    local left_lbl  = (prefs.top_show_left ~= false) and "看盤" or nil
+    local right_lbl = (prefs.top_show_left ~= false) and "年曆" or nil
+    local top_bar, has_left, has_right = app:buildTopBar(ctx, grid_w, header_h, btn_w, left_lbl, right_lbl)
     local main_group = VerticalGroup:new{ align = "left" }
     table.insert(main_group, top_bar)
     table.insert(main_group, VerticalSpan:new{ width = gap_top })
@@ -2087,7 +2566,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
 
     app:mountView(ctx, {
         tag = "BodyThree", content = main_group, pad_x = pad_x, pad_y = pad_y,
-        header_h = header_h, btn_w = btn_w, has_right = has_right,
+        header_h = header_h, btn_w = btn_w, has_left = has_left, has_right = has_right,
         refresh_type = app:pickRefreshType(ctx, refresh_type or "full"),
         is_clock_tick = is_clock_tick,
         with_page_keys = true, arm_idle = true, arm_nav = true,
@@ -2184,8 +2663,15 @@ function App:onTick(ctx)
         elseif ctx.rendered_min_key ~= cur_min then
             self:showThreeMonthCalendar(ctx, ctx.focus_year, ctx.focus_month, "ui", true)
         end
-    elseif ctx.current_mode == "stock" and ctx.rendered_min_key ~= cur_min then
-        self:showDashboard(ctx, nil, "ui", false, true)
+    elseif ctx.current_mode == "stock" then
+        local refresh_sec = math.max(60, (prefs.stock_refresh_min or 5) * 60)
+        local age = now_ts - (ctx.quote_fetched_at or 0)
+        local stale_today = in_sched and (ctx.quote_market_date ~= today_str)
+        if online and (age >= refresh_sec or (stale_today and age >= 55)) then
+            self:showDashboard(ctx, nil, "ui", true, true)
+        elseif ctx.rendered_min_key ~= cur_min then
+            self:showDashboard(ctx, nil, "ui", false, true)
+        end
     end
 end
 
