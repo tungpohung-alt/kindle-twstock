@@ -207,6 +207,7 @@
 </div>
 
 <script>
+
 const WEB_LOG_KEY = "twstock_web_log_v1";
 let webTraceEnabled = false;
 function appendWebLog(level, msg) {
@@ -758,38 +759,43 @@ function getActiveStocks() {
   return list;
 }
 
+const REAL_CACHE_STORAGE_KEY = "twstock_real_quote_cache_v1";
+try {
+  const savedQuotes = JSON.parse(localStorage.getItem(REAL_CACHE_STORAGE_KEY) || "{}");
+  Object.keys(savedQuotes).forEach(k => {
+    if (savedQuotes[k] && Array.isArray(savedQuotes[k].series) && savedQuotes[k].series.length >= 2) {
+      savedQuotes[k].isLive = false;
+      QUOTE_CACHE[k] = savedQuotes[k];
+    }
+  });
+} catch (e) {}
+
+function saveRealQuoteCache(symbol, quoteObj) {
+  QUOTE_CACHE[symbol] = quoteObj;
+  try {
+    const cur = JSON.parse(localStorage.getItem(REAL_CACHE_STORAGE_KEY) || "{}");
+    cur[symbol] = quoteObj;
+    localStorage.setItem(REAL_CACHE_STORAGE_KEY, JSON.stringify(cur));
+  } catch (e) {}
+}
+
 function getFallbackQuote(symbol) {
   if (QUOTE_CACHE[symbol]) return QUOTE_CACHE[symbol];
-  const isIdx = symbol === "^TWII";
-  const prev = isIdx ? 36800.00 : 192.50;
-  const pts = isIdx
-    ? [36820, 36890, 36760, 36710, 36850, 36960, 37040]
-    : [192.8, 193.2, 192.1, 191.9, 192.7, 193.8, 194.45];
-  const price = pts[pts.length - 1];
-  const diff = price - prev;
-  const now = new Date();
-  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
-  const startSec = Math.floor(new Date(y, m, d, 9, 0, 0).getTime() / 1000);
-  const endSec   = Math.floor(new Date(y, m, d, 13, 30, 0).getTime() / 1000);
-  const series = pts.map((v, idx) => ({
-    ts: startSec + Math.floor((idx / Math.max(1, pts.length - 1)) * 3600),
-    close: v,
-    vol: (idx + 1) * 1.2e9
-  }));
   return {
-    price: price.toFixed(2),
-    diff,
-    change: `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${((diff / prev) * 100).toFixed(2)}%)`,
-    prev,
-    high: Math.max(...pts),
-    low: Math.min(...pts),
-    points: pts,
-    series,
-    sessStart: startSec,
-    sessEnd: endSec,
-    gmtOffset: -now.getTimezoneOffset() * 60,
+    price: "--.--",
+    diff: 0,
+    change: "讀取中...",
+    prev: 0,
+    high: 0,
+    low: 0,
+    points: [],
+    series: [],
+    sessStart: null,
+    sessEnd: null,
+    gmtOffset: 28800,
     isLive: false,
-    updatedStr: formatTime12(now)
+    isPlaceholder: true,
+    updatedStr: formatTime12(new Date())
   };
 }
 
@@ -838,6 +844,7 @@ function parseYahooPayload(data) {
     sessEnd: reg && typeof reg.end === "number" ? reg.end : null,
     gmtOffset: typeof meta.gmtoffset === "number" ? meta.gmtoffset : 28800,
     isLive: true,
+    isPlaceholder: false,
     updatedStr: formatTime12(new Date())
   };
 }
@@ -852,13 +859,9 @@ async function fetchSingleProxy(proxyBuilder, yahooUrl, timeoutMs) {
     });
     if (!r.ok) throw new Error("http " + r.status);
     const txt = await r.text();
-    let parsed;
-    try {
-      parsed = JSON.parse(txt);
-    } catch (e) {
-      const wrapped = JSON.parse(txt);
-      if (wrapped && wrapped.contents) parsed = JSON.parse(wrapped.contents);
-      else throw e;
+    let parsed = JSON.parse(txt);
+    if (parsed && typeof parsed.contents === "string") {
+      parsed = JSON.parse(parsed.contents);
     }
     return parseYahooPayload(parsed);
   } finally {
@@ -869,28 +872,32 @@ async function fetchSingleProxy(proxyBuilder, yahooUrl, timeoutMs) {
 async function fetchQuoteFast(symbol) {
   if (!navigator.onLine) return getFallbackQuote(symbol);
 
-  const symCandidates = (symbol === "^TWII")
-    ? ["%5ETWII", "TAIEX"]
-    : [encodeURIComponent(symbol)];
-
+  const symEnc = encodeURIComponent(symbol);
   const proxyBuilders = [
+    u => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}`,
+    u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
     u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
-    u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
     u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
   ];
 
-  for (const symEnc of symCandidates) {
-    for (const ivl of ["1m", "5m"]) {
-      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${Date.now()}`;
+  for (const ivl of ["1m", "5m"]) {
+    const ts = Date.now();
+    const urls = [
+      `https://query1.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${ts}`,
+      `https://query2.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${ts}`
+    ];
+    const tasks = [];
+    for (const u of urls) {
       for (const pb of proxyBuilders) {
-        try {
-          const fresh = await fetchSingleProxy(pb, yahooUrl, 4500);
-          QUOTE_CACHE[symbol] = fresh;
-          return fresh;
-        } catch (e) {
-          appendWebLog("WARN", `fetch ${symbol} (${ivl}) failed: ${e && e.message}`);
-        }
+        tasks.push(fetchSingleProxy(pb, u, 6500));
       }
+    }
+    try {
+      const fresh = await Promise.any(tasks);
+      saveRealQuoteCache(symbol, fresh);
+      return fresh;
+    } catch (e) {
+      appendWebLog("WARN", `fetch ${symbol} (${ivl}) all proxies failed`);
     }
   }
 
@@ -915,8 +922,16 @@ function drawChart(canvas, quote, compact) {
   ctx.scale(dpr, dpr);
 
   const w = rect.width, h = rect.height;
+  if (!quote || quote.isPlaceholder || !quote.series || quote.series.length === 0) {
+    ctx.strokeStyle = "#999999"; ctx.lineWidth = 1;
+    ctx.strokeRect(6, 5, Math.max(20, w - 12), Math.max(20, h - 10));
+    ctx.font = `800 ${compact ? 11 : 13}px sans-serif`;
+    ctx.fillStyle = "#444444"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(navigator.onLine ? "正在同步真實盤面走勢..." : "離線中，尚無快取走勢", w / 2, h / 2);
+    return;
+  }
   const prev = quote.prev || 100;
-  const series = (quote.series && quote.series.length > 0) ? quote.series : (quote.points || [prev, prev]).map(v => ({ ts: null, close: v, vol: 0 }));
+  const series = quote.series;
   const fullDay = p.chart_full_day !== false;
   const symY = p.chart_sym_y !== false;
   const showY = p.chart_show_yaxis !== false;
@@ -1085,7 +1100,7 @@ function paintStockCards(root, stocks, quotes, note) {
       <div class="stock-card">
         <div class="s-header">
           <span class="s-name">${s.name}${s.locked ? " [定]" : ""}</span>
-          <span class="s-meta">昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}</span>
+          <span class="s-meta">${q.isPlaceholder ? "昨-- 高-- 低--" : `昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}`}</span>
         </div>
         <div class="s-main">
           <span class="s-price">${q.price}</span>
@@ -1106,17 +1121,19 @@ async function renderStockView(root) {
   const stocks = getActiveStocks();
   const cached = stocks.map(s => getFallbackQuote(s.code));
   const fParts = [];
-  if (p.stock_show_updated !== false) fParts.push(`更新 ${cached[0].updatedStr}`);
+  if (p.stock_show_updated !== false) {
+    const initTag = cached.some(q => q.isPlaceholder) ? "(同步中...) " : "(快取) ";
+    fParts.push(`更新 ${cached[0].updatedStr} ${initTag}`);
+  }
   if (p.stock_show_hint !== false) fParts.push("虛線=昨收平盤 | 點畫面切年曆");
   paintStockCards(root, stocks, cached, fParts.join(" | "));
 
-  const fresh = [];
-  for (let i = 0; i < stocks.length; i++) {
-    fresh.push(await fetchQuoteFast(stocks[i].code));
-  }
+  const fresh = await Promise.all(stocks.map(s => fetchQuoteFast(s.code)));
   if (currentView === "stock") {
     const t = fresh[0].updatedStr || formatTime12(new Date());
-    const liveTag = fresh.some(q => q.isLive) ? "" : "(離線快取) ";
+    const allLive = fresh.every(q => q.isLive);
+    const anyLive = fresh.some(q => q.isLive);
+    const liveTag = allLive ? "" : (anyLive ? "(部分快取) " : "(離線/代理逾時) ");
     const nParts = [];
     if (p.stock_show_updated !== false) nParts.push(`更新 ${t} ${liveTag}`);
     if (p.stock_show_hint !== false) nParts.push("虛線=昨收平盤 | 點畫面切年曆");
