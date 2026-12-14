@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.10.7 (Kindle Voyage / KOReader 精簡自訂排程版)
+-- twstock.koplugin | v1.10.8 (Kindle Voyage / KOReader 精簡自訂排程版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -29,7 +29,7 @@ local ok_sock, socket = pcall(require, "socket")
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.10.7"
+local APP_VERSION = "v1.10.8"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -85,7 +85,8 @@ local DEFAULT_PREFS = {
     -- 看盤設定與底部列開關
     stock_layout        = "dual",          -- "dual"(2格) | "quad"(4格)
     custom_slots        = { "0050.TW", "2330.TW", "AAPL" },
-    stock_refresh_min   = 5,               -- 1, 3, 5, 10, 15 分
+    stock_refresh_sec   = 15,              -- 盤中報價抓取秒數 (5, 10, 15, 20, 30, 60, 180, 300)
+    stock_refresh_min   = 5,               -- 保留相容欄位（由 stock_refresh_sec 主導，預設 15 秒）
     stock_show_updated  = true,            -- 看盤底部更新時間
     stock_show_hint     = true,            -- 看盤底部操作說明
     chart_full_day      = true,            -- true(固定全日09~13:30軸) | false(撐滿全寬)
@@ -101,7 +102,7 @@ local DEFAULT_PREFS = {
     sched_start         = "09:00",         -- 主時段起點 (HH:MM，支援跨夜如 21:30)
     sched_end           = "13:30",         -- 主時段終點 (HH:MM，支援跨夜如 04:00)
     sched_mode          = "stock",         -- 主時段顯示: "stock" | "year_cal" | "month_cal" | "rotate"
-    other_mode          = "year_cal",      -- 其他時間顯示: "year_cal" | "month_cal" | "stock" | "rotate"
+    other_mode          = "year_cal",      -- 非開盤預設固定年曆，不輪替      -- 其他時間顯示: "year_cal" | "month_cal" | "stock" | "rotate"
     rotate_set          = "all",           -- 輪替組合: "all"(看盤/年/月) | "cal_only"(年/月) | "stock_year"(看盤/年) | "stock_month"(看盤/月)
     rotate_min          = 5,               -- 輪替間隔: 1, 3, 5, 10, 15, 30, 60 分
     idle_return_sec     = 120,             -- 手動切頁後多久回排程: 0(不自動回), 30, 60, 120, 300, 600 秒
@@ -164,6 +165,7 @@ local OPTS = {
     wx_temp_mode        = { "now", "range", "both", "off" },
     stock_layout        = { "dual", "quad" },
     chart_hl_mode       = { "smart", "top", "bottom" },
+    stock_refresh_sec   = { 5, 10, 15, 20, 30, 60, 180, 300 },
     stock_refresh_min   = { 1, 3, 5, 10, 15 },
     sched_days          = { "weekdays", "weekdays_all", "daily", "off" },
     sched_mode          = { "stock", "year_cal", "month_cal", "rotate" },
@@ -193,6 +195,7 @@ local LABELS = {
     rot_set = { all = "看盤/年/月", cal_only = "年曆/月曆", stock_year = "看盤/年曆", stock_month = "看盤/月曆" },
     t_align = { true_center = "畫面正中", fill_center = "可用區置中" },
     hl_mode = { smart = "智慧避讓", top = "偏上方", bottom = "偏下方" },
+    s_sec   = { [5] = "5秒", [10] = "10秒", [15] = "15秒", [20] = "20秒", [30] = "30秒", [60] = "1分", [180] = "3分", [300] = "5分" },
 }
 
 local ROTATE_LISTS = {
@@ -591,6 +594,21 @@ function App:savePrefs(ctx)
             f:close()
         end
     end
+end
+
+
+function App:getStockRefreshInterval(ctx, in_sched)
+    local prefs = self:loadPrefs(ctx)
+    local sec = tonumber(prefs.stock_refresh_sec)
+    if not sec or sec <= 0 then
+        sec = (tonumber(prefs.stock_refresh_min) or 5) * 60
+    end
+    sec = math.max(5, math.floor(sec))
+    -- 非開盤時間若仍停留在看盤頁，放慢抓取節奏避免無謂打網
+    if in_sched == false and sec < 60 then
+        return 60
+    end
+    return sec
 end
 
 function App:getActiveStocks(ctx)
@@ -1740,7 +1758,7 @@ function App:showSettingsDialog(ctx)
             -- 第 3 頁：看盤（股票版面、自訂代號、走勢圖複雜度與手動刷新）
             {
                 { cyc("股票格數", "stock_layout", function(v) return (v == "quad") and "4格(田字)" or "2格(上下)" end, true),
-                  cyc("報價更新", "stock_refresh_min", function(v) return v .. "分" end) },
+                  cyc("報價更新", "stock_refresh_sec", function(v) return LABELS.s_sec[v] or (tostring(v) .. "秒") end) },
                 { { text = "第1格: ^TWII (固定)", enabled = false, callback = function() end }, slot_btn(1, "第2格: ") },
                 {
                     {
@@ -2962,14 +2980,18 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         end,
     })
 
-    if not is_clock_tick then
-        ctx.refresh_task = function()
-            if ctx.current_mode == "stock" and ctx.screen_widget then
+    app:unscheduleKey(ctx, "refresh_task")
+    local _, cur_in_sched = app:getScheduledTargetMode(ctx)
+    local interval_sec = app:getStockRefreshInterval(ctx, cur_in_sched)
+    ctx.refresh_task = function()
+        ctx.refresh_task = nil
+        if ctx.current_mode == "stock" and ctx.screen_widget and not ctx.settings_dialog and not ctx.settings_editing then
+            if app:hasWifi() then
                 app:showDashboard(ctx, ctx.manual_override, "ui", true, false)
             end
         end
-        UIManager:scheduleIn(math.max(60, (prefs.stock_refresh_min or 5) * 60), ctx.refresh_task)
     end
+    UIManager:scheduleIn(interval_sec, ctx.refresh_task)
     return true
 end
 
@@ -3241,10 +3263,11 @@ function App:onTick(ctx)
             self:showThreeMonthCalendar(ctx, ctx.focus_year, ctx.focus_month, "ui", true)
         end
     elseif ctx.current_mode == "stock" then
-        local refresh_sec = math.max(60, (prefs.stock_refresh_min or 5) * 60)
+        local refresh_sec = self:getStockRefreshInterval(ctx, in_sched)
         local age = now_ts - (ctx.quote_fetched_at or 0)
         local stale_today = in_sched and (ctx.quote_market_date ~= today_str)
-        if online and (age >= refresh_sec or (stale_today and age >= 55)) then
+        local min_gap = stale_today and 8 or math.max(5, refresh_sec - 1)
+        if online and age >= min_gap then
             self:showDashboard(ctx, nil, "ui", true, true)
         elseif ctx.rendered_min_key ~= cur_min then
             self:showDashboard(ctx, nil, "ui", false, true)
