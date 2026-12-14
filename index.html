@@ -27,6 +27,7 @@
   .eink-flash { animation: flash 0.22s ease; }
   @keyframes flash { 0% { filter: invert(1); } 100% { filter: invert(0); } }
 
+  /* 統一頂部狀態列：支援按鈕開關、字級與畫面正中對齊 */
   .top-bar {
     display: flex; align-items: center; justify-content: space-between;
     gap: 6px; min-height: 36px; flex-shrink: 0; margin-bottom: 6px;
@@ -46,6 +47,7 @@
   .top-center.true-center { justify-content: center; text-align: center; }
   .top-center.fill-center { justify-content: center; text-align: center; }
 
+  /* 看盤視圖：雙分割 / 四分割 */
   .stock-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; cursor: pointer; }
   .stock-grid { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .stock-grid.quad {
@@ -80,6 +82,7 @@
     padding-top: 2px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
 
+  /* 12 個月年曆視圖 */
   .year-grid {
     flex: 1; display: grid; grid-template-columns: repeat(3, 1fr);
     grid-template-rows: repeat(4, 1fr); gap: 6px 8px; min-height: 0;
@@ -110,6 +113,7 @@
   .style-classic .d-cell.holiday { outline: 1px solid #777; outline-offset: -1px; }
   .d-cell.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
 
+  /* 上中下三個月堆疊視圖 */
   .three-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; cursor: pointer; }
   .tm-card {
     flex: 1; border: 1.5px solid #000; border-radius: 6px; padding: 3px 4px;
@@ -134,13 +138,14 @@
     font-size: calc(16px * var(--text-scale)); font-weight: var(--cal-weight); line-height: 1;
   }
   .tm-card.focus .tm-day { font-size: calc(19px * var(--text-scale)); }
-  .tm-day.rest { background: var(--wknd-bg); color: var(--wknd-fg); }
+  .tm-day.rest { background: var(--wknd-bg); color: var(--wknd_fg); }
   .tm-day.holiday { outline: 1px solid #000; outline-offset: -1px; }
   .style-pure .tm-day.rest { background: #fff; color: #000; outline: 1px solid #666; outline-offset: -1px; }
   .style-pure .tm-day.holiday { outline: 2px solid #000; outline-offset: -2px; }
   .style-classic .tm-day.rest { background: #fff; color: #777; font-weight: 600; }
   .tm-day.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
 
+  /* 五分頁設定面板（對齊 app.lua v1.10.6） */
   .modal-mask {
     position: fixed; inset: 0; background: rgba(0,0,0,0.45);
     display: none; align-items: center; justify-content: center; padding: 12px; z-index: 99;
@@ -171,6 +176,7 @@
   <div id="view-root" style="flex:1; display:flex; flex-direction:column; min-height:0;"></div>
 </div>
 
+<!-- 五分頁設定面板（頂列 / 日曆 / 看盤 / 排程 / 系統） -->
 <div class="modal-mask" id="settings-mask" onclick="closeSettings(true)">
   <div class="modal-box" onclick="event.stopPropagation()">
     <div class="modal-head" id="dlg-title">設定 (自動同步 app.lua)</div>
@@ -192,6 +198,7 @@
   </div>
 </div>
 
+<!-- 22 縣市快選面板 -->
 <div class="modal-mask" id="loc-mask" onclick="closeLocPicker()">
   <div class="modal-box" onclick="event.stopPropagation()">
     <div class="modal-head" id="loc-title">選擇天氣縣市</div>
@@ -206,7 +213,6 @@ const APP_LUA_URLS = [
 ];
 
 let CFG = {
-  version: "",
   openMins: 9 * 60,
   closeMins: 13 * 60 + 30,
   weekdaysOnly: true,
@@ -305,6 +311,7 @@ function setOverride(key, val) {
   try { localStorage.setItem("twstock_web_overrides", JSON.stringify(LOCAL_OVERRIDES)); } catch (e) {}
 }
 
+// 台灣國定假日（內建 2026-2027 + 自動同步 ruyut/TaiwanCalendar）
 const HOLIDAYS_BY_YEAR = {
   2026: {
     holidays: {
@@ -423,14 +430,6 @@ let lastLuaText = "";
 let syncStatus = "預設";
 let lastSyncTime = "";
 
-function updateDialogVersionHeader() {
-  const p = getPrefs();
-  const verStr = CFG.version ? ` ${CFG.version}` : "";
-  document.getElementById("dlg-title").textContent = `設定${verStr} (自動同步 app.lua)`;
-  document.getElementById("sync-detail").textContent =
-    `${CFG.version ? CFG.version + " | " : ""}狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | ${p.wx_city} ${p.wx_dist}`;
-}
-
 async function syncFromAppLua(forceRender = false) {
   let lua = null;
   for (const baseUrl of APP_LUA_URLS) {
@@ -446,20 +445,12 @@ async function syncFromAppLua(forceRender = false) {
   if (!lua) {
     syncStatus = navigator.onLine ? "離線/快取" : "離線";
     renderTopBar();
-    updateDialogVersionHeader();
     return;
   }
   syncStatus = "已同步";
   lastSyncTime = formatTime12(new Date());
-  if (lua === lastLuaText) {
-    renderTopBar();
-    updateDialogVersionHeader();
-    return;
-  }
+  if (lua === lastLuaText) { renderTopBar(); return; }
   lastLuaText = lua;
-
-  const verM = lua.match(/APP_VERSION\s*=\s*"([^"]+)"/);
-  if (verM) CFG.version = verM[1];
 
   const oh = lua.match(/OPEN_HOUR\s*,\s*OPEN_MIN\s*=\s*(\d+)\s*,\s*(\d+)/);
   if (oh) CFG.openMins = parseInt(oh[1], 10) * 60 + parseInt(oh[2], 10);
@@ -492,7 +483,7 @@ async function syncFromAppLua(forceRender = false) {
     ];
     boolKeys.forEach(k => { const bv = boolVal(k); if (bv !== null) LUA_PREFS[k] = bv; });
 
-    const strKeys = ["style_mode", "top_align", "wx_city", "wx_dist", "wx_temp_mode", "stock_layout", "sched_days", "sched_start", "sched_end", "sched_mode", "other_mode", "rotate_set", "wd_style"];
+    const strKeys = ["style_mode", "top_align", "wx_city", "wx_dist", "wx_temp_mode", "stock_layout", "chart_hl_mode", "sched_days", "sched_start", "sched_end", "sched_mode", "other_mode", "rotate_set", "wd_style"];
     strKeys.forEach(k => { const sv = strVal(k); if (sv !== null) LUA_PREFS[k] = sv; });
 
     const numKeys = ["text_scale", "wknd_fg_hex", "wknd_bg_hex", "top_font_size", "stock_refresh_min", "rotate_min", "idle_return_sec", "weather_refresh_min", "nav_return_sec"];
@@ -511,7 +502,6 @@ async function syncFromAppLua(forceRender = false) {
   weatherCache.fetchedAt = 0;
   await getWeatherText(false);
   applyVisualPrefs();
-  updateDialogVersionHeader();
   if (forceRender) render();
   else renderTopBar();
 }
@@ -993,15 +983,29 @@ function drawChart(canvas, quote, compact) {
   }
 
   if (showHL && series.length > 0) {
+    const hlMode = p.chart_hl_mode || "smart";
     ctx.font = `900 ${compact ? 9 : 11}px sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
     const fmtP = v => prev >= 1000 ? v.toFixed(1) : v.toFixed(2);
-    const hx = Math.min(ox + cw - 36, Math.max(ox + 3, toX(hiIdx) + 3)), hy = Math.max(priceOy + 11, toY(hiV) - 2);
-    ctx.fillStyle = "#fff"; ctx.fillRect(hx - 1, hy - 11, 38, 12);
-    ctx.fillStyle = "#000"; ctx.fillText(fmtP(hiV), hx, hy);
+    const hTxt = fmtP(hiV);
+    const hw = Math.max(28, ctx.measureText(hTxt).width + 4);
+    const hx = Math.min(ox + cw - hw - 2, Math.max(ox + 2, toX(hiIdx) - hw / 2));
+    const hy = (hlMode === "bottom")
+      ? Math.min(priceBotY - 2, toY(hiV) + 13)
+      : Math.max(priceOy + 12, toY(hiV) - 3);
+    ctx.fillStyle = "#fff"; ctx.fillRect(hx - 1, hy - 11, hw + 2, 12);
+    ctx.fillStyle = "#000"; ctx.fillText(hTxt, hx + 1, hy);
     if (Math.abs(hiV - loV) > 0.01) {
-      const lx = Math.min(ox + cw - 36, Math.max(ox + 3, toX(loIdx) + 3)), ly = Math.min(priceBotY - 1, toY(loV) + 12);
-      ctx.fillStyle = "#fff"; ctx.fillRect(lx - 1, ly - 11, 38, 12);
-      ctx.fillStyle = "#000"; ctx.fillText(fmtP(loV), lx, ly);
+      const lTxt = fmtP(loV);
+      const lw = Math.max(28, ctx.measureText(lTxt).width + 4);
+      const lx = Math.min(ox + cw - lw - 2, Math.max(ox + 2, toX(loIdx) - lw / 2));
+      let ly = (hlMode === "top")
+        ? Math.max(priceOy + 12, toY(loV) - 3)
+        : Math.min(priceBotY - 2, toY(loV) + 13);
+      if (Math.abs(lx - hx) < (hw + lw) * 0.55 && Math.abs(ly - hy) < 14) {
+        ly = Math.min(priceBotY - 2, hy + 14);
+      }
+      ctx.fillStyle = "#fff"; ctx.fillRect(lx - 1, ly - 11, lw + 2, 12);
+      ctx.fillStyle = "#000"; ctx.fillText(lTxt, lx + 1, ly);
     }
   }
 }
@@ -1178,6 +1182,7 @@ function render() {
   else renderYearView(root);
 }
 
+// 五分頁設定面板
 let activeTab = 1;
 function openSettings() { document.getElementById("settings-mask").classList.add("show"); renderSettingsDialog(); }
 function closeSettings(applyFull = true) {
@@ -1294,7 +1299,6 @@ function renderLocPicker() {
 
 function renderSettingsDialog() {
   const p = getPrefs();
-  updateDialogVersionHeader();
   [1, 2, 3, 4, 5].forEach(n => {
     document.getElementById(`tab-${n}`).className = `dlg-btn ${activeTab === n ? "active" : ""}`;
   });
@@ -1381,7 +1385,11 @@ function renderSettingsDialog() {
       </div>
       <div class="btn-row">
         <button class="dlg-btn" onclick="toggleBool('chart_show_hl')">高低標註：${p.chart_show_hl !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="cycleVal('chart_hl_mode',['smart','top','bottom'])">高低避讓：${({smart:'智慧避讓',top:'偏上方',bottom:'偏下方'})[p.chart_hl_mode || 'smart'] || '智慧避讓'}</button>
+      </div>
+      <div class="btn-row">
         <button class="dlg-btn" onclick="toggleBool('chart_show_vol')">底部成交量：${p.chart_show_vol !== false ? "開" : "關"}</button>
+        <button class="dlg-btn" onclick="weatherCache.fetchedAt=0; getWeatherText(true); render()">立即刷新報價</button>
       </div>`;
   } else if (activeTab === 4) {
     body.innerHTML = `
@@ -1412,6 +1420,8 @@ function renderSettingsDialog() {
         <button class="dlg-btn" onclick="resetWebOverrides()">跟隨 app.lua</button>
       </div>`;
   }
+  document.getElementById("sync-detail").textContent =
+    `app.lua 狀態：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | ${p.wx_city} ${p.wx_dist}`;
 }
 
 function scheduleStockTimer() {
