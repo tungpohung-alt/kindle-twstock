@@ -217,9 +217,9 @@ end
 function TwStock:startLoops()
     local function scheduleTick()
         self:safeCall("onTick", self)
-        UIManager:scheduleIn(60, scheduleTick)
+        UIManager:scheduleIn(15, scheduleTick)
     end
-    UIManager:scheduleIn(60, scheduleTick)
+    UIManager:scheduleIn(15, scheduleTick)
 
     local function updateTick()
         self:syncAndHotReload(false)
