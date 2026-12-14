@@ -145,7 +145,7 @@
   .style-classic .tm-day.rest { background: #fff; color: #777; font-weight: 600; }
   .tm-day.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
 
-  /* 五分頁設定面板（對齊 app.lua v1.10.6） */
+  /* 五分頁設定面板（對齊 app.lua v1.10.8） */
   .modal-mask {
     position: fixed; inset: 0; background: rgba(0,0,0,0.45);
     display: none; align-items: center; justify-content: center; padding: 12px; z-index: 99;
@@ -207,7 +207,6 @@
 </div>
 
 <script>
-
 const WEB_LOG_KEY = "twstock_web_log_v1";
 let webTraceEnabled = false;
 function appendWebLog(level, msg) {
@@ -655,7 +654,7 @@ function getScheduledTargetMode() {
     if (cm >= sm) inSched = isScheduleDayAllowed(now, sDays);
     else if (cm < em) {
       const prev = new Date(now.getTime() - 86400000);
-      inSched = isScheduleDayAllowed(prev, prev, sDays);
+      inSched = isScheduleDayAllowed(prev, sDays);
     }
   }
   return { mode: inSched ? (p.sched_mode || "stock") : (p.other_mode || "year_cal"), inSched };
@@ -762,9 +761,9 @@ function getActiveStocks() {
 function getFallbackQuote(symbol) {
   if (QUOTE_CACHE[symbol]) return QUOTE_CACHE[symbol];
   const isIdx = symbol === "^TWII";
-  const prev = isIdx ? 22850.00 : 192.50;
+  const prev = isIdx ? 36800.00 : 192.50;
   const pts = isIdx
-    ? [22880, 22920, 22830, 22810, 22890, 22960, 23025]
+    ? [36820, 36890, 36760, 36710, 36850, 36960, 37040]
     : [192.8, 193.2, 192.1, 191.9, 192.7, 193.8, 194.45];
   const price = pts[pts.length - 1];
   const diff = price - prev;
@@ -795,10 +794,16 @@ function getFallbackQuote(symbol) {
 }
 
 function parseYahooPayload(data) {
+  if (!data || !data.chart || !Array.isArray(data.chart.result) || !data.chart.result[0]) {
+    throw new Error("empty chart result");
+  }
   const res = data.chart.result[0];
   const meta = res.meta || {};
   const price = meta.regularMarketPrice;
   const prev = meta.chartPreviousClose || meta.previousClose;
+  if (typeof price !== "number" || typeof prev !== "number" || prev <= 0) {
+    throw new Error("invalid price or prev");
+  }
   const diff = price - prev;
   const pct = (diff / prev) * 100;
   const closes = (res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close) || [];
@@ -815,14 +820,18 @@ function parseYahooPayload(data) {
     series.push({ ts: meta.regularMarketTime || Math.floor(Date.now() / 1000), close: price, vol: 0 });
     pts.push(price);
   }
+  let hiV = Math.max(...pts), loV = Math.min(...pts);
+  if (typeof meta.regularMarketDayHigh === "number" && meta.regularMarketDayHigh > hiV) hiV = meta.regularMarketDayHigh;
+  if (typeof meta.regularMarketDayLow === "number" && meta.regularMarketDayLow > 0 && meta.regularMarketDayLow < loV) loV = meta.regularMarketDayLow;
+
   const reg = meta.currentTradingPeriod && meta.currentTradingPeriod.regular;
   return {
     price: price.toFixed(2),
     diff,
     change: `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`,
     prev,
-    high: Math.max(...pts),
-    low: Math.min(...pts),
+    high: hiV,
+    low: loV,
     points: pts,
     series,
     sessStart: reg && typeof reg.start === "number" ? reg.start : null,
@@ -833,28 +842,59 @@ function parseYahooPayload(data) {
   };
 }
 
+async function fetchSingleProxy(proxyBuilder, yahooUrl, timeoutMs) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, timeoutMs);
+  try {
+    const r = await fetch(proxyBuilder(yahooUrl), {
+      cache: "no-store",
+      signal: ctrl ? ctrl.signal : undefined
+    });
+    if (!r.ok) throw new Error("http " + r.status);
+    const txt = await r.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(txt);
+    } catch (e) {
+      const wrapped = JSON.parse(txt);
+      if (wrapped && wrapped.contents) parsed = JSON.parse(wrapped.contents);
+      else throw e;
+    }
+    return parseYahooPayload(parsed);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchQuoteFast(symbol) {
   if (!navigator.onLine) return getFallbackQuote(symbol);
-  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1m&range=1d&includePrePost=false&_=${Date.now()}`;
-  const encoded = encodeURIComponent(yahooUrl);
-  const p1 = async () => {
-    const r = await fetch(`https://api.allorigins.win/raw?url=${encoded}`);
-    if (!r.ok) throw new Error();
-    return parseYahooPayload(await r.json());
-  };
-  const p2 = async () => {
-    const r = await fetch(`https://corsproxy.io/?${encoded}`);
-    if (!r.ok) throw new Error();
-    return parseYahooPayload(await r.json());
-  };
-  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error()), 2800));
-  try {
-    const fresh = await Promise.race([Promise.any([p1(), p2()]), timeout]);
-    QUOTE_CACHE[symbol] = fresh;
-    return fresh;
-  } catch (e) {
-    return getFallbackQuote(symbol);
+
+  const symCandidates = (symbol === "^TWII")
+    ? ["%5ETWII", "TAIEX"]
+    : [encodeURIComponent(symbol)];
+
+  const proxyBuilders = [
+    u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+    u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
+    u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+  ];
+
+  for (const symEnc of symCandidates) {
+    for (const ivl of ["1m", "5m"]) {
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${Date.now()}`;
+      for (const pb of proxyBuilders) {
+        try {
+          const fresh = await fetchSingleProxy(pb, yahooUrl, 4500);
+          QUOTE_CACHE[symbol] = fresh;
+          return fresh;
+        } catch (e) {
+          appendWebLog("WARN", `fetch ${symbol} (${ivl}) failed: ${e && e.message}`);
+        }
+      }
+    }
   }
+
+  return getFallbackQuote(symbol);
 }
 
 function fmtVolShort(v) {
@@ -1070,7 +1110,10 @@ async function renderStockView(root) {
   if (p.stock_show_hint !== false) fParts.push("虛線=昨收平盤 | 點畫面切年曆");
   paintStockCards(root, stocks, cached, fParts.join(" | "));
 
-  const fresh = await Promise.all(stocks.map(s => fetchQuoteFast(s.code)));
+  const fresh = [];
+  for (let i = 0; i < stocks.length; i++) {
+    fresh.push(await fetchQuoteFast(stocks[i].code));
+  }
   if (currentView === "stock") {
     const t = fresh[0].updatedStr || formatTime12(new Date());
     const liveTag = fresh.some(q => q.isLive) ? "" : "(離線快取) ";
