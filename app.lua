@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.10.6 (Kindle Voyage / KOReader 精簡自訂排程版)
+-- twstock.koplugin | v1.10.7 (Kindle Voyage / KOReader 精簡自訂排程版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -29,7 +29,7 @@ local ok_sock, socket = pcall(require, "socket")
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.10.6"
+local APP_VERSION = "v1.10.7"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -94,6 +94,7 @@ local DEFAULT_PREFS = {
     chart_show_xaxis    = true,            -- 底部整點時間刻度 (09 10 11 12 13)
     chart_show_grid     = true,            -- 背景淡灰參考格線
     chart_show_hl       = true,            -- 圖上標註最高/最低價
+    chart_hl_mode       = "smart",         -- "smart"(智慧避讓) | "top"(偏上方) | "bottom"(偏下方)
     chart_show_vol      = true,            -- 底部成交量柱狀圖
     -- 自訂排程與自動輪替
     sched_days          = "weekdays",      -- "weekdays"(一~五避假日) | "weekdays_all"(一~五含假) | "daily"(每天) | "off"(停用時段)
@@ -162,6 +163,7 @@ local OPTS = {
     wknd_bg_hex         = { 0xFF, 0xDD, 0xCC, 0xBB, 0xAA, 0x99 },
     wx_temp_mode        = { "now", "range", "both", "off" },
     stock_layout        = { "dual", "quad" },
+    chart_hl_mode       = { "smart", "top", "bottom" },
     stock_refresh_min   = { 1, 3, 5, 10, 15 },
     sched_days          = { "weekdays", "weekdays_all", "daily", "off" },
     sched_mode          = { "stock", "year_cal", "month_cal", "rotate" },
@@ -190,6 +192,7 @@ local LABELS = {
     s_mode  = { stock = "看盤", year_cal = "年曆", month_cal = "月曆", rotate = "自動輪替" },
     rot_set = { all = "看盤/年/月", cal_only = "年曆/月曆", stock_year = "看盤/年曆", stock_month = "看盤/月曆" },
     t_align = { true_center = "畫面正中", fill_center = "可用區置中" },
+    hl_mode = { smart = "智慧避讓", top = "偏上方", bottom = "偏下方" },
 }
 
 local ROTATE_LISTS = {
@@ -1506,7 +1509,8 @@ function App:getChartComplexityLabel(prefs)
     local show_grid = (prefs.chart_show_grid ~= false)
     local show_hl   = (prefs.chart_show_hl ~= false)
     local show_vol  = (prefs.chart_show_vol ~= false)
-    if full_day and sym_y and show_y and show_x and show_grid and show_hl and show_vol then
+    local hl_mode   = prefs.chart_hl_mode or "smart"
+    if full_day and sym_y and show_y and show_x and show_grid and show_hl and show_vol and hl_mode == "smart" then
         return "完整"
     elseif full_day and sym_y and show_y and show_x and show_grid and (not show_hl) and (not show_vol) then
         return "標準"
@@ -1541,6 +1545,7 @@ function App:applyChartPreset(prefs, preset)
         prefs.chart_show_grid  = true
         prefs.chart_show_hl    = true
         prefs.chart_show_vol   = true
+        prefs.chart_hl_mode    = "smart"
     end
 end
 
@@ -1582,13 +1587,24 @@ function App:showChartOptionsDialog(ctx)
         { cbtn("背景格線", "chart_show_grid"), cbtn("高低標註", "chart_show_hl") },
         { cbtn("底部成交量", "chart_show_vol"),
           {
-              text = "返回上層設定",
+              text = "高低避讓：" .. (LABELS.hl_mode[prefs.chart_hl_mode or "smart"] or "智慧避讓"),
               callback = function()
-                  app:closeChartDialog(ctx)
-                  ctx.settings_editing = false
-                  app:showSettingsDialog(ctx)
+                  prefs.chart_hl_mode = cycleOption(OPTS.chart_hl_mode, prefs.chart_hl_mode or "smart")
+                  ctx.prefs_dirty = true
+                  app:savePrefs(ctx)
+                  app:showChartOptionsDialog(ctx)
               end,
           } },
+        {
+            {
+                text = "返回上層設定",
+                callback = function()
+                    app:closeChartDialog(ctx)
+                    ctx.settings_editing = false
+                    app:showSettingsDialog(ctx)
+                end,
+            },
+        },
         {
             {
                 text = "完成並套用",
@@ -2353,7 +2369,7 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
         local dev = math.max(math.abs(hi_v - prev_close), math.abs(lo_v - prev_close))
         local min_dev = math.max(0.05, math.abs(prev_close) * 0.002)
         if dev < min_dev then dev = min_dev end
-        local pad_dev = dev * 1.08
+        local pad_dev = dev * (show_hl and 1.15 or 1.08)
         min_v = prev_close - pad_dev
         max_v = prev_close + pad_dev
     else
@@ -2361,8 +2377,8 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
         max_v = math.max(prev_close, hi_v)
         local sp = max_v - min_v
         if sp < 0.0001 then sp = math.max(1, math.abs(prev_close) * 0.01) end
-        min_v = min_v - sp * 0.10
-        max_v = max_v + sp * 0.10
+        min_v = min_v - sp * (show_hl and 0.12 or 0.10)
+        max_v = max_v + sp * (show_hl and 0.16 or 0.10)
     end
 
     local axis_face = getFace(compact and 11 or 13)
@@ -2456,7 +2472,7 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
         span = math.max(0.0001, max_v - min_v), compact = compact,
         use_ts = use_ts, sess_start = sess_start, sess_span = sess_span,
         sym_y = sym_y, show_y = show_y, show_x = show_x, show_grid = show_grid,
-        show_hl = show_hl, show_vol = show_vol,
+        show_hl = show_hl, hl_mode = prefs.chart_hl_mode or "smart", show_vol = show_vol,
         left_w = left_w, bottom_h = bottom_h, max_vol = max_vol,
         hi_v = hi_v, lo_v = lo_v, hi_idx = hi_idx, lo_idx = lo_idx,
         y_levels = y_levels, x_ticks = x_ticks,
@@ -2651,33 +2667,87 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
             end
         end
 
-        -- 9. 圖上最高/最低價標註
+        -- 9. 圖上最高/最低價智慧避讓標註（優先避開走勢線與其他標註，不壓線圖）
         if s.show_hl and s.hi_tw then
-            local hsz = s.hi_tw:getSize()
-            local hx = idxToX(s.hi_idx) + Screen:scaleBySize(4)
-            if hx + hsz.w > ox + w - 2 then hx = idxToX(s.hi_idx) - hsz.w - Screen:scaleBySize(4) end
-            if hx < ox + 2 then hx = ox + 2 end
-            local hy = valToY(s.hi_v) - hsz.h - 2
-            if hy < price_oy + 1 then hy = valToY(s.hi_v) + 2 end
-            if hy + hsz.h > price_max_y - 1 then hy = price_max_y - hsz.h - 1 end
-            bb:paintRect(hx - 2, hy - 1, hsz.w + 4, hsz.h + 2, Blitbuffer.COLOR_WHITE)
-            s.hi_tw:paintTo(bb, hx, hy)
-
-            if s.lo_tw then
-                local lsz = s.lo_tw:getSize()
-                local lx = idxToX(s.lo_idx) + Screen:scaleBySize(4)
-                if lx + lsz.w > ox + w - 2 then lx = idxToX(s.lo_idx) - lsz.w - Screen:scaleBySize(4) end
-                if lx < ox + 2 then lx = ox + 2 end
-                local ly = valToY(s.lo_v) + 2
-                if ly + lsz.h > price_max_y - 1 then ly = valToY(s.lo_v) - lsz.h - 2 end
-                if ly < price_oy + 1 then ly = price_oy + 1 end
-                local overlap_x = (lx < hx + hsz.w + 4) and (lx + lsz.w + 4 > hx)
-                local overlap_y = (ly < hy + hsz.h + 2) and (ly + lsz.h + 2 > hy)
-                if overlap_x and overlap_y then ly = hy + hsz.h + 4 end
-                if ly + lsz.h <= price_max_y - 1 then
-                    bb:paintRect(lx - 2, ly - 1, lsz.w + 4, lsz.h + 2, Blitbuffer.COLOR_WHITE)
-                    s.lo_tw:paintTo(bb, lx, ly)
+            local gap_px = Screen:scaleBySize(3)
+            local function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh)
+                return (ax < bx + bw) and (ax + aw > bx) and (ay < by + bh) and (ay + ah > by)
+            end
+            local function lineHitsBox(rx, ry, rw, rh)
+                if n < 2 then return false end
+                for i = 1, n - 1 do
+                    local lx1, ly1 = idxToX(i), valToY(series_tbl[i].close)
+                    local lx2, ly2 = idxToX(i + 1), valToY(series_tbl[i + 1].close)
+                    local min_lx = math.min(lx1, lx2) - 1
+                    local max_lx = math.max(lx1, lx2) + 1
+                    if max_lx >= rx and min_lx <= rx + rw then
+                        local steps = math.max(1, math.abs(lx2 - lx1))
+                        for k = 0, steps do
+                            local r = k / steps
+                            local sx = lx1 + (lx2 - lx1) * r
+                            local sy = ly1 + (ly2 - ly1) * r
+                            if sx >= rx and sx <= rx + rw and sy >= ry and sy <= ry + rh then
+                                return true
+                            end
+                        end
+                    end
                 end
+                return false
+            end
+            local function placeLabel(anchor_x, anchor_y, tw_obj, prefer_above, avoid_rect)
+                local sz = tw_obj:getSize()
+                local bw, bh = sz.w + 4, sz.h + 2
+                local cands = {}
+                local cx_center = math.max(ox + 2, math.min(ox + w - bw - 2, anchor_x - math.floor(bw / 2)))
+                local cx_right  = math.min(ox + w - bw - 2, anchor_x + gap_px + 2)
+                local cx_left   = math.max(ox + 2, anchor_x - bw - gap_px - 2)
+                local y_above   = anchor_y - bh - gap_px
+                local y_below   = anchor_y + gap_px
+
+                if prefer_above then
+                    cands[#cands + 1] = { cx_center, y_above }
+                    cands[#cands + 1] = { cx_right,  y_above }
+                    cands[#cands + 1] = { cx_left,   y_above }
+                    cands[#cands + 1] = { cx_right,  math.max(price_oy + 1, anchor_y - math.floor(bh / 2)) }
+                    cands[#cands + 1] = { cx_left,   math.max(price_oy + 1, anchor_y - math.floor(bh / 2)) }
+                    cands[#cands + 1] = { cx_center, y_below }
+                else
+                    cands[#cands + 1] = { cx_center, y_below }
+                    cands[#cands + 1] = { cx_right,  y_below }
+                    cands[#cands + 1] = { cx_left,   y_below }
+                    cands[#cands + 1] = { cx_right,  math.min(price_max_y - bh - 1, anchor_y - math.floor(bh / 2)) }
+                    cands[#cands + 1] = { cx_left,   math.min(price_max_y - bh - 1, anchor_y - math.floor(bh / 2)) }
+                    cands[#cands + 1] = { cx_center, y_above }
+                end
+
+                local best_rect, best_score = nil, 1e9
+                for _, cand in ipairs(cands) do
+                    local rx = math.max(ox + 2, math.min(ox + w - bw - 2, cand[1]))
+                    local ry = math.max(price_oy + 1, math.min(price_max_y - bh - 1, cand[2]))
+                    local score = 0
+                    if lineHitsBox(rx, ry, bw, bh) then score = score + 100 end
+                    if avoid_rect and rectsOverlap(rx - 2, ry - 2, bw + 4, bh + 4, avoid_rect.x, avoid_rect.y, avoid_rect.w, avoid_rect.h) then
+                        score = score + 200
+                    end
+                    score = score + math.abs((rx + bw * 0.5) - anchor_x) * 0.15 + math.abs((ry + bh * 0.5) - anchor_y) * 0.2
+                    if score < best_score then
+                        best_score = score
+                        best_rect = { x = rx, y = ry, w = bw, h = bh }
+                    end
+                    if score < 5 then break end
+                end
+                if best_rect then
+                    bb:paintRect(best_rect.x - 2, best_rect.y - 1, best_rect.w + 4, best_rect.h + 2, Blitbuffer.COLOR_WHITE)
+                    tw_obj:paintTo(bb, best_rect.x + 2, best_rect.y + 1)
+                end
+                return best_rect
+            end
+
+            local pref_hi = (s.hl_mode ~= "bottom")
+            local pref_lo = (s.hl_mode == "bottom")
+            local hi_rect = placeLabel(idxToX(s.hi_idx), valToY(s.hi_v), s.hi_tw, pref_hi, nil)
+            if s.lo_tw then
+                placeLabel(idxToX(s.lo_idx), valToY(s.lo_v), s.lo_tw, pref_lo, hi_rect)
             end
         end
     end
