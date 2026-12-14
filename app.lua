@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.10.5 (Kindle Voyage / KOReader 精簡自訂排程版)
+-- twstock.koplugin | v1.10.6 (Kindle Voyage / KOReader 精簡自訂排程版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -29,7 +29,7 @@ local ok_sock, socket = pcall(require, "socket")
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.10.5"
+local APP_VERSION = "v1.10.6"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -88,6 +88,13 @@ local DEFAULT_PREFS = {
     stock_refresh_min   = 5,               -- 1, 3, 5, 10, 15 分
     stock_show_updated  = true,            -- 看盤底部更新時間
     stock_show_hint     = true,            -- 看盤底部操作說明
+    chart_full_day      = true,            -- true(固定全日09~13:30軸) | false(撐滿全寬)
+    chart_sym_y         = true,            -- true(昨收平盤置中上下對稱) | false(緊貼高低)
+    chart_show_yaxis    = true,            -- 左側價位刻度
+    chart_show_xaxis    = true,            -- 底部整點時間刻度 (09 10 11 12 13)
+    chart_show_grid     = true,            -- 背景淡灰參考格線
+    chart_show_hl       = true,            -- 圖上標註最高/最低價
+    chart_show_vol      = true,            -- 底部成交量柱狀圖
     -- 自訂排程與自動輪替
     sched_days          = "weekdays",      -- "weekdays"(一~五避假日) | "weekdays_all"(一~五含假) | "daily"(每天) | "off"(停用時段)
     sched_start         = "09:00",         -- 主時段起點 (HH:MM，支援跨夜如 21:30)
@@ -1092,9 +1099,18 @@ function App:closeLocationDialog(ctx)
     end
 end
 
+function App:closeChartDialog(ctx)
+    if ctx.chart_dialog then
+        local d = ctx.chart_dialog
+        ctx.chart_dialog = nil
+        UIManager:close(d)
+    end
+end
+
 function App:closeSettingsDialog(ctx)
     self:unscheduleKey(ctx, "settings_idle")
     self:closeLocationDialog(ctx)
+    self:closeChartDialog(ctx)
     if ctx.settings_dialog then
         local d = ctx.settings_dialog
         ctx.settings_dialog = nil
@@ -1481,6 +1497,124 @@ function App:showCityPicker(ctx)
     UIManager:show(dlg)
 end
 
+
+function App:getChartComplexityLabel(prefs)
+    local full_day  = (prefs.chart_full_day ~= false)
+    local sym_y     = (prefs.chart_sym_y ~= false)
+    local show_y    = (prefs.chart_show_yaxis ~= false)
+    local show_x    = (prefs.chart_show_xaxis ~= false)
+    local show_grid = (prefs.chart_show_grid ~= false)
+    local show_hl   = (prefs.chart_show_hl ~= false)
+    local show_vol  = (prefs.chart_show_vol ~= false)
+    if full_day and sym_y and show_y and show_x and show_grid and show_hl and show_vol then
+        return "完整"
+    elseif full_day and sym_y and show_y and show_x and show_grid and (not show_hl) and (not show_vol) then
+        return "標準"
+    elseif (not show_y) and (not show_x) and (not show_grid) and (not show_hl) and (not show_vol) then
+        return "極簡"
+    end
+    return "自訂"
+end
+
+function App:applyChartPreset(prefs, preset)
+    if preset == "minimal" then
+        prefs.chart_full_day   = true
+        prefs.chart_sym_y      = true
+        prefs.chart_show_yaxis = false
+        prefs.chart_show_xaxis = false
+        prefs.chart_show_grid  = false
+        prefs.chart_show_hl    = false
+        prefs.chart_show_vol   = false
+    elseif preset == "standard" then
+        prefs.chart_full_day   = true
+        prefs.chart_sym_y      = true
+        prefs.chart_show_yaxis = true
+        prefs.chart_show_xaxis = true
+        prefs.chart_show_grid  = true
+        prefs.chart_show_hl    = false
+        prefs.chart_show_vol   = false
+    else
+        prefs.chart_full_day   = true
+        prefs.chart_sym_y      = true
+        prefs.chart_show_yaxis = true
+        prefs.chart_show_xaxis = true
+        prefs.chart_show_grid  = true
+        prefs.chart_show_hl    = true
+        prefs.chart_show_vol   = true
+    end
+end
+
+function App:showChartOptionsDialog(ctx)
+    local app = self
+    local prefs = app:loadPrefs(ctx)
+    app:closeSettingsDialog(ctx)
+    ctx.settings_editing = true
+
+    local function toggleChart(key)
+        prefs[key] = not (prefs[key] ~= false)
+        ctx.prefs_dirty = true
+        app:savePrefs(ctx)
+        app:showChartOptionsDialog(ctx)
+    end
+    local function setPreset(preset)
+        app:applyChartPreset(prefs, preset)
+        ctx.prefs_dirty = true
+        app:savePrefs(ctx)
+        app:showChartOptionsDialog(ctx)
+    end
+    local function cbtn(label, key, on_txt, off_txt)
+        local is_on = (prefs[key] ~= false)
+        return {
+            text = label .. "：" .. (is_on and (on_txt or "開") or (off_txt or "關")),
+            callback = function() toggleChart(key) end,
+        }
+    end
+
+    local mode_lbl = app:getChartComplexityLabel(prefs)
+    local rows = {
+        {
+            { text = (mode_lbl == "極簡" and "●極簡" or "極簡"), callback = function() setPreset("minimal") end },
+            { text = (mode_lbl == "標準" and "●標準" or "標準"), callback = function() setPreset("standard") end },
+            { text = (mode_lbl == "完整" and "●完整" or "完整"), callback = function() setPreset("full") end },
+        },
+        { cbtn("時間軸比例", "chart_full_day", "全日固定", "撐滿全寬"), cbtn("平盤置中", "chart_sym_y", "對稱置中", "緊貼高低") },
+        { cbtn("左側價位", "chart_show_yaxis"), cbtn("底部時間", "chart_show_xaxis") },
+        { cbtn("背景格線", "chart_show_grid"), cbtn("高低標註", "chart_show_hl") },
+        { cbtn("底部成交量", "chart_show_vol"),
+          {
+              text = "返回上層設定",
+              callback = function()
+                  app:closeChartDialog(ctx)
+                  ctx.settings_editing = false
+                  app:showSettingsDialog(ctx)
+              end,
+          } },
+        {
+            {
+                text = "完成並套用",
+                callback = function()
+                    app:closeChartDialog(ctx)
+                    ctx.settings_editing = false
+                    app:onSettingsClosed(ctx)
+                end,
+            },
+        },
+    }
+
+    local dlg = ButtonDialog:new{
+        title = "走勢圖複雜度設定 (" .. mode_lbl .. ")",
+        title_align = "center",
+        tap_close_callback = function()
+            ctx.chart_dialog = nil
+            ctx.settings_editing = false
+            app:onSettingsClosed(ctx)
+        end,
+        buttons = rows,
+    }
+    ctx.chart_dialog = dlg
+    UIManager:show(dlg)
+end
+
 -- 五分頁白話設定面板：頂列 / 日曆 / 看盤 / 排程 / 系統
 function App:showSettingsDialog(ctx)
     local app = self
@@ -1587,11 +1721,34 @@ function App:showSettingsDialog(ctx)
                       end,
                   } },
             },
-            -- 第 3 頁：看盤（股票版面、自訂代號、底部開關與手動刷新）
+            -- 第 3 頁：看盤（股票版面、自訂代號、走勢圖複雜度與手動刷新）
             {
                 { cyc("股票格數", "stock_layout", function(v) return (v == "quad") and "4格(田字)" or "2格(上下)" end, true),
                   cyc("報價更新", "stock_refresh_min", function(v) return v .. "分" end) },
                 { { text = "第1格: ^TWII (固定)", enabled = false, callback = function() end }, slot_btn(1, "第2格: ") },
+                {
+                    {
+                        text = "走勢圖：" .. app:getChartComplexityLabel(prefs),
+                        callback = function()
+                            reopen(function()
+                                local cur = app:getChartComplexityLabel(prefs)
+                                if cur == "完整" then
+                                    app:applyChartPreset(prefs, "minimal")
+                                elseif cur == "極簡" then
+                                    app:applyChartPreset(prefs, "standard")
+                                else
+                                    app:applyChartPreset(prefs, "full")
+                                end
+                            end)
+                        end,
+                    },
+                    {
+                        text = "走勢圖細項 ▸",
+                        callback = function()
+                            app:showChartOptionsDialog(ctx)
+                        end,
+                    },
+                },
                 { tog("看盤更新時間", "stock_show_updated"), tog("看盤底部說明", "stock_show_hint") },
                 {
                     {
@@ -2035,16 +2192,63 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch)
                 if type(price) == "number" and type(prev) == "number" and prev > 0 then
                     local diff = price - prev
                     local pct = (diff / prev) * 100
-                    local points = {}
-                    local closes = res.indicators and res.indicators.quote and res.indicators.quote[1] and res.indicators.quote[1].close or {}
-                    for _, v in ipairs(closes) do
-                        if type(v) == "number" then points[#points + 1] = v end
+                    local m_ts = type(meta.regularMarketTime) == "number" and meta.regularMarketTime or os.time()
+                    local gmt_off = type(meta.gmtoffset) == "number" and meta.gmtoffset or 28800
+
+                    local reg = meta.currentTradingPeriod and meta.currentTradingPeriod.regular or nil
+                    local sess_start = (reg and type(reg.start) == "number") and reg.start or nil
+                    local sess_end   = (reg and type(reg["end"]) == "number") and reg["end"] or nil
+
+                    -- 若 Yahoo 未附帶 regular 交易區間，台股預設推算當日 09:00 ~ 13:30
+                    if (not sess_start or not sess_end or sess_end <= sess_start) and (symbol == "^TWII" or symbol:match("%.TW$")) then
+                        local d = os.date("*t", m_ts)
+                        sess_start = os.time{ year = d.year, month = d.month, day = d.day, hour = 9, min = 0, sec = 0 }
+                        sess_end   = os.time{ year = d.year, month = d.month, day = d.day, hour = 13, min = 30, sec = 0 }
                     end
-                    if #points == 0 then
+
+                    local timestamps = res.timestamp or {}
+                    local q_ind = res.indicators and res.indicators.quote and res.indicators.quote[1] or {}
+                    local closes = q_ind.close or {}
+                    local vols   = q_ind.volume or {}
+
+                    local series, points = {}, {}
+                    local n_ts = #timestamps
+                    if n_ts > 0 then
+                        for i = 1, n_ts do
+                            local c = closes[i]
+                            local t = timestamps[i]
+                            if type(c) == "number" and type(t) == "number" then
+                                local v = (type(vols[i]) == "number" and vols[i] >= 0) and vols[i] or 0
+                                series[#series + 1] = { ts = t, close = c, vol = v }
+                                points[#points + 1] = c
+                            end
+                        end
+                    else
+                        for _, c in ipairs(closes) do
+                            if type(c) == "number" then
+                                series[#series + 1] = { ts = nil, close = c, vol = 0 }
+                                points[#points + 1] = c
+                            end
+                        end
+                    end
+
+                    if #series == 0 then
+                        local t0 = sess_start or (m_ts - 60)
+                        series = { { ts = t0, close = prev, vol = 0 }, { ts = m_ts, close = price, vol = 0 } }
                         points = { prev, price }
-                    elseif math.abs(points[#points] - price) > 0.0001 then
-                        points[#points + 1] = price
+                    else
+                        local last_pt = series[#series]
+                        if math.abs(last_pt.close - price) > 0.0001 then
+                            local append_ts = m_ts
+                            if last_pt.ts and append_ts < last_pt.ts then append_ts = last_pt.ts end
+                            series[#series + 1] = { ts = append_ts, close = price, vol = 0 }
+                            points[#points + 1] = price
+                        end
                     end
+
+                    if not sess_start and series[1].ts then sess_start = series[1].ts end
+                    if not sess_end and series[#series].ts then sess_end = series[#series].ts end
+
                     local high_v, low_v = points[1], points[1]
                     for _, v in ipairs(points) do
                         if v > high_v then high_v = v end
@@ -2056,9 +2260,9 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch)
                     if type(meta.regularMarketDayLow) == "number" and meta.regularMarketDayLow > 0 and meta.regularMarketDayLow < low_v then
                         low_v = meta.regularMarketDayLow
                     end
-                    local m_ts = type(meta.regularMarketTime) == "number" and meta.regularMarketTime or nil
-                    local m_date = m_ts and os.date("%Y-%m-%d", m_ts) or nil
-                    local m_str = m_ts and os.date("%m/%d %H:%M", m_ts) or nil
+
+                    local m_date = os.date("%Y-%m-%d", m_ts)
+                    local m_str  = os.date("%m/%d %H:%M", m_ts)
                     local q = {
                         name        = item.name or symbol:gsub("%.TW$", ""),
                         code        = symbol,
@@ -2070,6 +2274,10 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch)
                         high        = high_v,
                         low         = low_v,
                         points      = points,
+                        series      = series,
+                        sess_start  = sess_start,
+                        sess_end    = sess_end,
+                        gmt_offset  = gmt_off,
                         market_time = m_ts,
                         market_date = m_date,
                         market_str  = m_str,
@@ -2089,95 +2297,394 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch)
     return nil, false
 end
 
-function App:buildChartWidget(points, prev_close, chart_w, chart_h, compact)
-    local min_v, max_v = prev_close, prev_close
-    for _, v in ipairs(points) do
-        if v < min_v then min_v = v end
-        if v > max_v then max_v = v end
+local function fmtChartPrice(val, ref_prev, compact)
+    if (ref_prev or 0) >= 1000 then
+        return compact and string.format("%.0f", val) or string.format("%.2f", val)
     end
-    local span = max_v - min_v
-    if span < 0.0001 then span = math.max(1, math.abs(prev_close) * 0.01) end
-    min_v = min_v - span * 0.12
-    max_v = max_v + span * 0.12
-    span = max_v - min_v
+    return compact and string.format("%.1f", val) or string.format("%.2f", val)
+end
 
-    local ChartWidget = Widget:extend{ width = chart_w, height = chart_h }
+local function fmtChartVol(v)
+    if v >= 1e8 then
+        return (v >= 1e9) and string.format("%.0f億", v / 1e8) or string.format("%.1f億", v / 1e8)
+    elseif v >= 1e4 then
+        return (v >= 1e5) and string.format("%.0f萬", v / 1e4) or string.format("%.1f萬", v / 1e4)
+    elseif v >= 1e3 then
+        return string.format("%.1fK", v / 1e3)
+    end
+    return string.format("%.0f", v)
+end
+
+function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
+    local prev_close = quote.prev or 100
+    local series = quote.series
+    if not series or #series == 0 then
+        series = {}
+        for _, v in ipairs(quote.points or { prev_close, prev_close }) do
+            series[#series + 1] = { ts = nil, close = v, vol = 0 }
+        end
+    end
+
+    local full_day  = (prefs.chart_full_day ~= false)
+    local sym_y     = (prefs.chart_sym_y ~= false)
+    local show_y    = (prefs.chart_show_yaxis ~= false)
+    local show_x    = (prefs.chart_show_xaxis ~= false)
+    local show_grid = (prefs.chart_show_grid ~= false)
+    local show_hl   = (prefs.chart_show_hl ~= false)
+    local show_vol  = (prefs.chart_show_vol ~= false)
+
+    local sess_start = quote.sess_start
+    local sess_end   = quote.sess_end
+    local gmt_off    = quote.gmt_offset or 28800
+    local use_ts     = full_day and sess_start and sess_end and (sess_end > sess_start) and (series[1].ts ~= nil)
+    local sess_span  = use_ts and (sess_end - sess_start) or 1
+
+    local hi_v, lo_v = series[1].close, series[1].close
+    local hi_idx, lo_idx = 1, 1
+    local max_vol = 0
+    for i, pt in ipairs(series) do
+        if pt.close > hi_v then hi_v = pt.close; hi_idx = i end
+        if pt.close < lo_v then lo_v = pt.close; lo_idx = i end
+        if (pt.vol or 0) > max_vol then max_vol = pt.vol end
+    end
+
+    local min_v, max_v
+    if sym_y then
+        local dev = math.max(math.abs(hi_v - prev_close), math.abs(lo_v - prev_close))
+        local min_dev = math.max(0.05, math.abs(prev_close) * 0.002)
+        if dev < min_dev then dev = min_dev end
+        local pad_dev = dev * 1.08
+        min_v = prev_close - pad_dev
+        max_v = prev_close + pad_dev
+    else
+        min_v = math.min(prev_close, lo_v)
+        max_v = math.max(prev_close, hi_v)
+        local sp = max_v - min_v
+        if sp < 0.0001 then sp = math.max(1, math.abs(prev_close) * 0.01) end
+        min_v = min_v - sp * 0.10
+        max_v = max_v + sp * 0.10
+    end
+
+    local axis_face = getFace(compact and 11 or 13)
+    local hl_face   = getFace(compact and 11 or 14)
+    local c_down_tx = gray8(0x55)
+
+    -- 預先建立左側價位刻度 TextWidget（5 檔對稱或 3 檔）
+    local y_levels = {}
+    local left_w = Screen:scaleBySize(compact and 4 or 6)
+    if show_y then
+        local raw_vals = sym_y
+            and { max_v, (max_v + prev_close) * 0.5, prev_close, (prev_close + min_v) * 0.5, min_v }
+            or  { max_v, (max_v + min_v) * 0.5, min_v }
+        local max_tw = 0
+        for idx, val in ipairs(raw_vals) do
+            local is_dn = sym_y and (idx > 3)
+            local tw = TextWidget:new{
+                text = fmtChartPrice(val, prev_close, compact),
+                face = axis_face,
+                bold = not is_dn,
+                fgcolor = is_dn and c_down_tx or Blitbuffer.COLOR_BLACK,
+            }
+            local sz = tw:getSize()
+            if sz.w > max_tw then max_tw = sz.w end
+            y_levels[#y_levels + 1] = { val = val, tw = tw, w = sz.w, h = sz.h }
+        end
+        left_w = max_tw + Screen:scaleBySize(6)
+    end
+
+    local vol_max_tw, vol_mid_tw = nil, nil
+    if show_vol and show_y and max_vol > 0 then
+        vol_max_tw = TextWidget:new{ text = fmtChartVol(max_vol), face = axis_face, bold = false, fgcolor = c_down_tx }
+        vol_mid_tw = TextWidget:new{ text = fmtChartVol(max_vol * 0.5), face = axis_face, bold = false, fgcolor = c_down_tx }
+        local vmw = math.max(vol_max_tw:getSize().w, vol_mid_tw:getSize().w)
+        if vmw + Screen:scaleBySize(6) > left_w then
+            left_w = vmw + Screen:scaleBySize(6)
+        end
+    end
+
+    -- 預先建立整點時間刻度（含垂直格線位置，即使關閉底部文字格線仍準確）
+    local x_ticks = {}
+    local bottom_h = Screen:scaleBySize(compact and 4 or 6)
+    if show_x or show_grid then
+        local max_xh = 0
+        if use_ts then
+            local start_loc = sess_start + gmt_off
+            local end_loc   = sess_end + gmt_off
+            local h_loc = math.floor(start_loc / 3600) * 3600
+            if h_loc < start_loc then h_loc = h_loc + 3600 end
+            while h_loc <= end_loc do
+                local frac = (h_loc - start_loc) / sess_span
+                local tk = { frac = frac }
+                if show_x then
+                    local hr = math.floor((h_loc % 86400) / 3600)
+                    local tw = TextWidget:new{ text = string.format("%02d", hr), face = axis_face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+                    local sz = tw:getSize()
+                    if sz.h > max_xh then max_xh = sz.h end
+                    tk.tw, tk.w, tk.h = tw, sz.w, sz.h
+                end
+                x_ticks[#x_ticks + 1] = tk
+                h_loc = h_loc + 3600
+            end
+        elseif show_x then
+            local idxs = { 1, math.max(1, math.floor(#series / 2)), #series }
+            local seen_f = -1
+            for _, ii in ipairs(idxs) do
+                local pt = series[ii]
+                local frac = (#series > 1) and ((ii - 1) / (#series - 1)) or 0
+                if pt and pt.ts and math.abs(frac - seen_f) > 0.15 then
+                    seen_f = frac
+                    local tw = TextWidget:new{ text = os.date("!%H:%M", pt.ts + gmt_off), face = axis_face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+                    local sz = tw:getSize()
+                    if sz.h > max_xh then max_xh = sz.h end
+                    x_ticks[#x_ticks + 1] = { frac = frac, tw = tw, w = sz.w, h = sz.h }
+                end
+            end
+        end
+        if show_x and max_xh > 0 then bottom_h = max_xh + Screen:scaleBySize(4) end
+    end
+
+    local hi_tw, lo_tw = nil, nil
+    if show_hl and #series >= 1 then
+        hi_tw = TextWidget:new{ text = fmtChartPrice(hi_v, prev_close, compact), face = hl_face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+        if (hi_v - lo_v) > 0.0001 then
+            lo_tw = TextWidget:new{ text = fmtChartPrice(lo_v, prev_close, compact), face = hl_face, bold = true, fgcolor = Blitbuffer.COLOR_BLACK }
+        end
+    end
+
+    local st = {
+        series = series, prev_close = prev_close, min_v = min_v, max_v = max_v,
+        span = math.max(0.0001, max_v - min_v), compact = compact,
+        use_ts = use_ts, sess_start = sess_start, sess_span = sess_span,
+        sym_y = sym_y, show_y = show_y, show_x = show_x, show_grid = show_grid,
+        show_hl = show_hl, show_vol = show_vol,
+        left_w = left_w, bottom_h = bottom_h, max_vol = max_vol,
+        hi_v = hi_v, lo_v = lo_v, hi_idx = hi_idx, lo_idx = lo_idx,
+        y_levels = y_levels, x_ticks = x_ticks,
+        vol_max_tw = vol_max_tw, vol_mid_tw = vol_mid_tw, hi_tw = hi_tw, lo_tw = lo_tw,
+        c_grid = gray8(0xCC), c_frame = gray8(0x99), c_vol = gray8(0x55),
+    }
+
+    local ChartWidget = Widget:extend{ width = chart_w, height = chart_h, st = st }
     function ChartWidget:getSize()
         return Geom:new{ w = self.width, h = self.height }
     end
     function ChartWidget:paintTo(bb, x, y)
-        local pad_x = Screen:scaleBySize(compact and 4 or 8)
-        local pad_y = Screen:scaleBySize(compact and 6 or 10)
-        local w = math.max(10, self.width - pad_x * 2)
-        local h = math.max(10, self.height - pad_y * 2)
-        local ox, oy = x + pad_x, y + pad_y
-        local oy_max = oy + h
-        local inv_span = h / span
+        local s = self.st
+        local pad_top   = Screen:scaleBySize(s.compact and 4 or 6)
+        local pad_right = Screen:scaleBySize(s.compact and 4 or 6)
+        local ox = x + s.left_w
+        local w  = math.max(20, self.width - s.left_w - pad_right)
+        local total_h = math.max(30, self.height - pad_top - s.bottom_h)
+
+        local price_oy = y + pad_top
+        local price_h, vol_oy, vol_h = total_h, nil, 0
+        if s.show_vol then
+            local vol_gap = Screen:scaleBySize(s.compact and 4 or 6)
+            vol_h = math.max(Screen:scaleBySize(s.compact and 18 or 28), math.floor(total_h * (s.compact and 0.22 or 0.25)))
+            price_h = math.max(24, total_h - vol_h - vol_gap)
+            vol_oy = price_oy + price_h + vol_gap
+        end
+        local price_max_y = price_oy + price_h
+        local inv_span = price_h / s.span
 
         local function valToY(val)
-            local py = math.floor(oy_max - (val - min_v) * inv_span)
-            if py < oy then return oy end
-            if py > oy_max then return oy_max end
+            local py = math.floor(price_max_y - (val - s.min_v) * inv_span)
+            if py < price_oy then return price_oy end
+            if py > price_max_y then return price_max_y end
             return py
         end
 
-        local prev_y = valToY(prev_close)
-        local n = #points
-        local step_x = (n >= 2) and (w / (n - 1)) or w
+        local series_tbl = s.series
+        local n = #series_tbl
+        local function idxToX(i)
+            if s.use_ts then
+                local frac = (series_tbl[i].ts - s.sess_start) / s.sess_span
+                if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+                return math.floor(ox + frac * w)
+            end
+            return (n >= 2) and math.floor(ox + ((i - 1) / (n - 1)) * w) or ox
+        end
 
+        local prev_y = valToY(s.prev_close)
+
+        -- 1. 軸線外框
+        bb:paintRect(ox, price_oy, 1, price_h, s.c_frame)
+        bb:paintRect(ox, price_max_y, w, 1, s.c_frame)
+        if s.show_vol and vol_oy then
+            bb:paintRect(ox, vol_oy, 1, vol_h, s.c_frame)
+            bb:paintRect(ox, vol_oy, w, 1, s.c_frame)
+            bb:paintRect(ox, vol_oy + vol_h, w, 1, s.c_frame)
+        end
+
+        -- 2. 淡灰背景格線
+        if s.show_grid then
+            local g_step = Screen:scaleBySize(5)
+            local h_vals = s.sym_y
+                and { s.max_v, (s.max_v + s.prev_close) * 0.5, (s.prev_close + s.min_v) * 0.5, s.min_v }
+                or  { s.max_v, (s.max_v + s.min_v) * 0.5, s.min_v }
+            for _, hv in ipairs(h_vals) do
+                local gy = valToY(hv)
+                local gx = ox + 2
+                while gx < ox + w do
+                    bb:paintRect(gx, gy, 1, 1, s.c_grid)
+                    gx = gx + g_step
+                end
+            end
+            for _, tk in ipairs(s.x_ticks) do
+                local gx = math.floor(ox + tk.frac * w)
+                if gx > ox + 2 and gx < ox + w - 2 then
+                    local gy = price_oy + 2
+                    while gy < price_max_y do
+                        bb:paintRect(gx, gy, 1, 1, s.c_grid)
+                        gy = gy + g_step
+                    end
+                    if s.show_vol and vol_oy then
+                        local vy = vol_oy + 2
+                        while vy < vol_oy + vol_h do
+                            bb:paintRect(gx, vy, 1, 1, s.c_grid)
+                            vy = vy + g_step
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 3. 漲跌區填色（僅填已交易時段）
         if n >= 2 then
             for i = 1, n - 1 do
-                local x1, y1 = math.floor(ox + (i - 1) * step_x), valToY(points[i])
-                local x2, y2 = math.floor(ox + i * step_x), valToY(points[i + 1])
+                local x1, y1 = idxToX(i), valToY(series_tbl[i].close)
+                local x2, y2 = idxToX(i + 1), valToY(series_tbl[i + 1].close)
+                if x2 < x1 then x1, x2 = x2, x1; y1, y2 = y2, y1 end
                 local dx_seg = math.max(1, x2 - x1)
                 for px = x1, x2 do
                     local t = (x2 == x1) and 0 or ((px - x1) / dx_seg)
                     local py = math.floor(y1 + (y2 - y1) * t)
-                    if py < oy then py = oy elseif py > oy_max then py = oy_max end
+                    if py < price_oy then py = price_oy elseif py > price_max_y then py = price_max_y end
                     if py < prev_y then
                         bb:paintRect(px, py, 1, prev_y - py, COLOR_FILL_UP)
-                    elseif py > prev_y and ((px - ox) % 6) < 2 then
+                    elseif py > prev_y and ((px - ox) % 5) < 2 then
                         bb:paintRect(px, prev_y + 1, 1, py - prev_y, COLOR_FILL_DN)
                     end
                 end
             end
         end
 
-        local dash = Screen:scaleBySize(compact and 6 or 8)
-        local gap = Screen:scaleBySize(5)
-        local line_h = Screen:scaleBySize(2)
+        -- 4. 昨收平盤基準虛線
+        local dash = Screen:scaleBySize(s.compact and 5 or 7)
+        local gap  = Screen:scaleBySize(4)
+        local line_h = Screen:scaleBySize(1)
+        if line_h < 2 then line_h = 2 end
         local dx = ox
         while dx < ox + w do
             bb:paintRect(dx, prev_y, math.min(dash, ox + w - dx), line_h, COLOR_BASELINE)
             dx = dx + dash + gap
         end
-        local tw, th = Screen:scaleBySize(compact and 4 or 6), Screen:scaleBySize(4)
-        bb:paintRect(ox - tw, prev_y - 1, tw, th, Blitbuffer.COLOR_BLACK)
-        bb:paintRect(ox + w, prev_y - 1, tw, th, Blitbuffer.COLOR_BLACK)
 
+        -- 5. 走勢折線與最新點
+        local thick = Screen:scaleBySize(s.compact and 2 or 3)
+        if thick < 2 then thick = 2 end
         if n >= 2 then
-            local thick = Screen:scaleBySize(compact and 3 or 4)
             local last_x, last_y = ox, prev_y
             for i = 1, n - 1 do
-                local x1, y1 = math.floor(ox + (i - 1) * step_x), valToY(points[i])
-                local x2, y2 = math.floor(ox + i * step_x), valToY(points[i + 1])
+                local x1, y1 = idxToX(i), valToY(series_tbl[i].close)
+                local x2, y2 = idxToX(i + 1), valToY(series_tbl[i + 1].close)
                 local steps = math.max(math.abs(x2 - x1), math.abs(y2 - y1), 1)
-                for s = 0, steps do
-                    local r = s / steps
+                for k = 0, steps do
+                    local r = k / steps
                     bb:paintRect(math.floor(x1 + (x2 - x1) * r) - 1, math.floor(y1 + (y2 - y1) * r) - 1, thick, thick, Blitbuffer.COLOR_BLACK)
                 end
                 last_x, last_y = x2, y2
             end
-            local dot = Screen:scaleBySize(compact and 6 or 8)
+            local dot = Screen:scaleBySize(s.compact and 5 or 6)
             local half = math.floor(dot / 2)
             bb:paintRect(last_x - half, last_y - half, dot, dot, Blitbuffer.COLOR_BLACK)
+        elseif n == 1 then
+            local x1, y1 = idxToX(1), valToY(series_tbl[1].close)
+            local dot = Screen:scaleBySize(s.compact and 5 or 6)
+            bb:paintRect(x1 - math.floor(dot / 2), y1 - math.floor(dot / 2), dot, dot, Blitbuffer.COLOR_BLACK)
+        end
+
+        -- 6. 底部成交量柱狀圖
+        if s.show_vol and vol_oy and s.max_vol > 0 then
+            local bw = math.max(1, math.min(3, math.floor(w / 220)))
+            local bar_col = (bw == 1) and Blitbuffer.COLOR_BLACK or s.c_vol
+            local v_bottom = vol_oy + vol_h
+            for i = 1, n do
+                local vol = series_tbl[i].vol or 0
+                if vol > 0 then
+                    local bx = idxToX(i)
+                    local bh = math.max(1, math.floor((vol / s.max_vol) * (vol_h - 2)))
+                    bb:paintRect(bx, v_bottom - bh, bw, bh, bar_col)
+                end
+            end
+        end
+
+        -- 7. 左側價位與量能刻度文字
+        if s.show_y then
+            local rx = ox - Screen:scaleBySize(4)
+            for _, lv in ipairs(s.y_levels) do
+                local ly = valToY(lv.val) - math.floor(lv.h / 2)
+                if ly < price_oy then ly = price_oy end
+                if ly + lv.h > price_max_y then ly = price_max_y - lv.h end
+                lv.tw:paintTo(bb, math.max(x, rx - lv.w), ly)
+            end
+            if s.vol_max_tw and vol_oy then
+                local vsz = s.vol_max_tw:getSize()
+                s.vol_max_tw:paintTo(bb, math.max(x, rx - vsz.w), vol_oy + 1)
+                if s.vol_mid_tw and vol_h >= vsz.h * 2 + 4 then
+                    local msz = s.vol_mid_tw:getSize()
+                    s.vol_mid_tw:paintTo(bb, math.max(x, rx - msz.w), vol_oy + math.floor(vol_h * 0.5) - math.floor(msz.h / 2))
+                end
+            end
+        end
+
+        -- 8. 底部整點時間刻度
+        if s.show_x and #s.x_ticks > 0 then
+            local ty = (s.show_vol and vol_oy) and (vol_oy + vol_h + Screen:scaleBySize(2)) or (price_max_y + Screen:scaleBySize(2))
+            for _, tk in ipairs(s.x_ticks) do
+                if tk.tw then
+                    local tx = math.floor(ox + tk.frac * w - tk.w / 2)
+                    if tx < ox then tx = ox end
+                    if tx + tk.w > ox + w then tx = ox + w - tk.w end
+                    tk.tw:paintTo(bb, tx, ty)
+                end
+            end
+        end
+
+        -- 9. 圖上最高/最低價標註
+        if s.show_hl and s.hi_tw then
+            local hsz = s.hi_tw:getSize()
+            local hx = idxToX(s.hi_idx) + Screen:scaleBySize(4)
+            if hx + hsz.w > ox + w - 2 then hx = idxToX(s.hi_idx) - hsz.w - Screen:scaleBySize(4) end
+            if hx < ox + 2 then hx = ox + 2 end
+            local hy = valToY(s.hi_v) - hsz.h - 2
+            if hy < price_oy + 1 then hy = valToY(s.hi_v) + 2 end
+            if hy + hsz.h > price_max_y - 1 then hy = price_max_y - hsz.h - 1 end
+            bb:paintRect(hx - 2, hy - 1, hsz.w + 4, hsz.h + 2, Blitbuffer.COLOR_WHITE)
+            s.hi_tw:paintTo(bb, hx, hy)
+
+            if s.lo_tw then
+                local lsz = s.lo_tw:getSize()
+                local lx = idxToX(s.lo_idx) + Screen:scaleBySize(4)
+                if lx + lsz.w > ox + w - 2 then lx = idxToX(s.lo_idx) - lsz.w - Screen:scaleBySize(4) end
+                if lx < ox + 2 then lx = ox + 2 end
+                local ly = valToY(s.lo_v) + 2
+                if ly + lsz.h > price_max_y - 1 then ly = valToY(s.lo_v) - lsz.h - 2 end
+                if ly < price_oy + 1 then ly = price_oy + 1 end
+                local overlap_x = (lx < hx + hsz.w + 4) and (lx + lsz.w + 4 > hx)
+                local overlap_y = (ly < hy + hsz.h + 2) and (ly + lsz.h + 2 > hy)
+                if overlap_x and overlap_y then ly = hy + hsz.h + 4 end
+                if ly + lsz.h <= price_max_y - 1 then
+                    bb:paintRect(lx - 2, ly - 1, lsz.w + 4, lsz.h + 2, Blitbuffer.COLOR_WHITE)
+                    s.lo_tw:paintTo(bb, lx, ly)
+                end
+            end
         end
     end
     return ChartWidget:new{}
 end
-
-function App:buildStockCard(item, quote, card_w, card_h, compact)
-    local pad = Screen:scaleBySize(compact and 10 or 14)
+function App:buildStockCard(prefs, item, quote, card_w, card_h, compact)
+    local pad = Screen:scaleBySize(compact and 8 or 12)
     local inner_w = math.max(40, card_w - pad * 2)
 
     local name_w = TextWidget:new{
@@ -2214,14 +2721,14 @@ function App:buildStockCard(item, quote, card_w, card_h, compact)
         change_badge,
     }
 
-    local used_h = header_row:getSize().h + top_row:getSize().h + Screen:scaleBySize(compact and 14 or 20)
-    local chart_h = math.max(Screen:scaleBySize(compact and 65 or 105), card_h - pad * 2 - used_h)
+    local used_h = header_row:getSize().h + top_row:getSize().h + Screen:scaleBySize(compact and 10 or 16)
+    local chart_h = math.max(Screen:scaleBySize(compact and 75 or 120), card_h - pad * 2 - used_h)
     local content = VerticalGroup:new{ align = "left" }
     table.insert(content, header_row)
-    table.insert(content, VerticalSpan:new{ width = Screen:scaleBySize(compact and 3 or 4) })
+    table.insert(content, VerticalSpan:new{ width = Screen:scaleBySize(compact and 2 or 3) })
     table.insert(content, top_row)
-    table.insert(content, VerticalSpan:new{ width = Screen:scaleBySize(compact and 4 or 6) })
-    table.insert(content, self:buildChartWidget(quote.points, quote.prev, inner_w, chart_h, compact))
+    table.insert(content, VerticalSpan:new{ width = Screen:scaleBySize(compact and 3 or 5) })
+    table.insert(content, self:buildChartWidget(prefs, quote, inner_w, chart_h, compact))
 
     return FrameContainer:new{
         width = card_w, height = card_h, padding = pad,
@@ -2352,7 +2859,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
             local row_grp = HorizontalGroup:new{ align = "center" }
             for c = 0, 1 do
                 local idx = r * 2 + c + 1
-                table.insert(row_grp, app:buildStockCard(active_stocks[idx], quotes[idx] or fallback_q, card_w, card_h, true))
+                table.insert(row_grp, app:buildStockCard(prefs, active_stocks[idx], quotes[idx] or fallback_q, card_w, card_h, true))
                 if c == 0 then table.insert(row_grp, HorizontalSpan:new{ width = col_gap }) end
             end
             table.insert(main_group, row_grp)
@@ -2362,7 +2869,7 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         local count = math.max(1, #active_stocks)
         local card_h = math.floor((avail_h - row_gap * count) / count)
         for i, item in ipairs(active_stocks) do
-            table.insert(main_group, app:buildStockCard(item, quotes[i] or fallback_q, grid_w, card_h, false))
+            table.insert(main_group, app:buildStockCard(prefs, item, quotes[i] or fallback_q, grid_w, card_h, false))
             table.insert(main_group, VerticalSpan:new{ width = row_gap })
         end
     end
