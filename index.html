@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Kindle Voyage 1:1 模擬器 (v1.11.4)</title>
+<title>Kindle Voyage 1:1 模擬器 (v1.11.5)</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -380,7 +380,7 @@ const CONFIG_JSON_URLS = IS_FILE_PROTO
   : ["./config.json", "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/config.json"];
 
 let CFG = {
-  version: "v1.11.4",
+  version: "v1.11.5",
   lat: 22.6273,
   lon: 120.3125,
   fixedCode: "^TWII",
@@ -740,7 +740,17 @@ function parseTwLocationsFromLua(lua) {
 function normalizeImportedConfig(obj) {
   const clean = {};
   Object.keys(DEFAULT_PREFS).forEach(k => {
-    if (obj[k] !== undefined) clean[k] = obj[k];
+    const dv = DEFAULT_PREFS[k];
+    let v = obj[k];
+    if (v === undefined || v === null) return;
+    if (k === "custom_slots") {
+      if (Array.isArray(v)) clean[k] = padSlots(v);
+      return;
+    }
+    if (typeof v !== typeof dv) return;
+    if (k === "clock_style" && v === "auto") v = "horizontal";
+    if (typeof v === "string" && OPTS[k] && !OPTS[k].includes(v)) return;
+    clean[k] = v;
   });
   if (obj.cal_start_offset === undefined && obj.cal_roll_mode) {
     clean.cal_range_mode = "relative";
@@ -749,7 +759,11 @@ function normalizeImportedConfig(obj) {
   if (obj.clock_fill_pct === undefined && typeof obj.clock_scale === "number") {
     clean.clock_fill_pct = obj.clock_scale === 0 ? 100 : Math.max(40, Math.min(110, obj.clock_scale));
   }
-  if (clean.clock_style === "auto") clean.clock_style = "horizontal";
+  if (typeof clean.full_refresh_every === "number" && clean.full_refresh_every < 0) clean.full_refresh_every = DEFAULT_PREFS.full_refresh_every;
+  if (typeof clean.rotate_min === "number" && clean.rotate_min < 1) clean.rotate_min = DEFAULT_PREFS.rotate_min;
+  if (typeof clean.stock_refresh_sec === "number" && clean.stock_refresh_sec < 10) clean.stock_refresh_sec = DEFAULT_PREFS.stock_refresh_sec;
+  if (typeof clean.weather_refresh_min === "number" && clean.weather_refresh_min < 5) clean.weather_refresh_min = DEFAULT_PREFS.weather_refresh_min;
+  if (typeof clean.text_scale === "number") clean.text_scale = Math.max(50, Math.min(150, Math.floor(clean.text_scale)));
   return clean;
 }
 
@@ -1040,9 +1054,14 @@ function normalizeSymbol(raw) {
   const s = raw.trim().toUpperCase();
   if (!s) return null;
   if (["^TWII", "TWII", "TAIEX", "大盤"].includes(s)) return { code: "^TWII", name: "加權指數" };
-  if (/^\d{4}[A-Z]?$/.test(s)) return { code: s + ".TW", name: s };
-  return { code: s, name: s.replace(/\.TW$/, "") };
+  // 支援 4~5 位數字 + 選填英文字尾（0050、2330、00878、00919、00981A、00400A 等）
+  if (/^\d{4,5}[A-Z]?$/.test(s)) return { code: s + ".TW", name: s };
+  return { code: s, name: s.replace(/\.TWO?$/, "") };
 }
+function otcAlt(sym) {
+  return (typeof sym === "string" && /^\d+[A-Z]?\.TW$/.test(sym)) ? (sym + "O") : null;
+}
+const SYM_ALIAS = {};
 function getStockGridSpec(p) {
   return STOCK_LAYOUT_GRID[p.stock_layout || "dual"] || STOCK_LAYOUT_GRID.dual;
 }
@@ -1130,9 +1149,8 @@ async function fetchSingleProxy(proxyIdx, yahooUrl, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
-async function fetchQuoteFast(symbol, needSeries = true) {
-  if (!navigator.onLine) return getFallbackQuote(symbol);
-  const symEnc = encodeURIComponent(symbol);
+async function fetchQuoteSingleSym(realSym, cacheKey, needSeries = true) {
+  const symEnc = encodeURIComponent(realSym);
   const ivl = needSeries ? "1m" : "5m";
   const ts = Date.now();
   const url1 = `https://query1.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${ts}`;
@@ -1141,16 +1159,38 @@ async function fetchQuoteFast(symbol, needSeries = true) {
   if (PREFERRED_PROXY_IDX >= 0 && PREFERRED_PROXY_IDX < PROXY_BUILDERS.length) {
     try {
       const fast = await fetchSingleProxy(PREFERRED_PROXY_IDX, url1, 3200);
-      saveRealQuoteCache(symbol, fast);
+      saveRealQuoteCache(cacheKey, fast);
       return fast;
     } catch (e) { PREFERRED_PROXY_IDX = -1; }
   }
   const tasks = PROXY_BUILDERS.map((_, idx) => fetchSingleProxy(idx, idx % 2 === 0 ? url1 : url2, 3800));
   try {
     const fresh = await Promise.any(tasks);
-    saveRealQuoteCache(symbol, fresh);
+    saveRealQuoteCache(cacheKey, fresh);
     return fresh;
-  } catch (e) { appendWebLog("WARN", `fetch ${symbol} (${ivl}) all proxies failed`); }
+  } catch (e) {
+    appendWebLog("WARN", `fetch ${realSym} (${ivl}) failed`);
+    return null;
+  }
+}
+
+async function fetchQuoteFast(symbol, needSeries = true) {
+  if (!navigator.onLine) return getFallbackQuote(symbol);
+  const realSym = SYM_ALIAS[symbol] || symbol;
+  const first = await fetchQuoteSingleSym(realSym, symbol, needSeries);
+  if (first) return first;
+  // 若上市 .TW 查無資料，自動備援嘗試上櫃 .TWO（成功後記住別名）
+  if (realSym === symbol) {
+    const alt = otcAlt(symbol);
+    if (alt) {
+      const otc = await fetchQuoteSingleSym(alt, symbol, needSeries);
+      if (otc) {
+        SYM_ALIAS[symbol] = alt;
+        appendWebLog("TRACE", `sym_alias ${symbol} -> ${alt}`);
+        return otc;
+      }
+    }
+  }
   return getFallbackQuote(symbol);
 }
 
@@ -2331,7 +2371,7 @@ function openSlotPicker() { document.getElementById("slot-mask").classList.add("
 function closeSlotPicker(applyFull = false) { document.getElementById("slot-mask").classList.remove("show"); if (applyFull) applyAndFlash(); }
 function editWebSlot(idx) {
   const p = getPrefs(), cur = (p.custom_slots && p.custom_slots[idx]) || DEFAULT_SLOTS[idx] || "";
-  const ans = prompt(`自訂第 ${idx + 2} 格代號 (例: 2330、0050、TSM、AAPL)`, cur);
+  const ans = prompt(`自訂第 ${idx + 2} 格代號 (例: 2330、00878、00981A、8069、TSM)`, cur);
   if (ans && ans.trim()) {
     const norm = normalizeSymbol(ans);
     if (norm) {
@@ -2348,7 +2388,7 @@ function renderSlotPicker() {
   let html = `<div class="btn-row-2"><button class="dlg-btn disabled">1: ^TWII(固定)</button>`;
   for (let i = 0; i < 11; i++) {
     const active = (i + 1 < grid.total);
-    const disp = String(slots[i]).replace(/\.TW$/, "");
+    const disp = String(slots[i]).replace(/\.TWO?$/, "");
     html += `<button class="dlg-btn ${active ? "active" : ""}" onclick="editWebSlot(${i})">${active ? "●" : ""}${i + 2}:${disp}</button>`;
     if (i % 2 === 0 && i < 10) html += `</div><div class="btn-row-2">`;
   }
@@ -2404,7 +2444,7 @@ function renderLocPicker() {
 }
 
 function openExportConfig() {
-  document.getElementById("io-title").textContent = "匯出 config.json（與 app.lua v1.11.4 100% 相容）";
+  document.getElementById("io-title").textContent = "匯出 config.json（與 app.lua v1.11.5 100% 相容）";
   document.getElementById("io-text").value = JSON.stringify(buildExportConfigObject(), null, 2);
   document.getElementById("io-text").readOnly = true;
   document.getElementById("io-actions").innerHTML = `
