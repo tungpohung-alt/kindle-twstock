@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.11.4 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
+-- twstock.koplugin | v1.11.5 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -31,7 +31,37 @@ if not ok_su then socketutil = nil end
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.11.4"
+local APP_VERSION = "v1.11.5"
+
+-- 原子寫檔：先寫 .tmp 再 rename 覆蓋；keep_bak=true 時保留上一版為 .bak
+function App.atomicWrite(path, data, keep_bak)
+    local tmp = path .. ".tmp"
+    local f = io.open(tmp, "w")
+    if not f then return false end
+    local okw = f:write(data)
+    f:close()
+    if not okw then os.remove(tmp); return false end
+    if keep_bak then
+        local old = io.open(path, "r")
+        if old then
+            local prev = old:read("*a")
+            old:close()
+            if prev and prev ~= "" then
+                local b = io.open(path .. ".bak", "w")
+                if b then b:write(prev); b:close() end
+            end
+        end
+    end
+    -- FAT 類檔案系統 rename 覆寫若失敗，先移除舊檔再試一次
+    if not os.rename(tmp, path) then
+        os.remove(path)
+        if not os.rename(tmp, path) then
+            os.remove(tmp)
+            return false
+        end
+    end
+    return true
+end
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -526,10 +556,19 @@ local function normalizeSymbol(raw)
     if s == "^TWII" or s == "TWII" or s == "TAIEX" or s == "大盤" then
         return "^TWII", "加權指數"
     end
-    if s:match("^%d%d%d%d[A-Z]?$") then
+    -- 4~5 位數字 + 選填英文字尾（0050、2330、00878、00919、00981A、00400A 等）
+    if s:match("^%d%d%d%d%d?[A-Z]?$") then
         return s .. ".TW", s
     end
-    return s, s:gsub("%.TW$", "")
+    return s, (s:gsub("%.TWO?$", ""))
+end
+
+-- 上櫃股票在 Yahoo 為 .TWO；上市 .TW 查不到時用來做備援
+local function otcAlt(sym)
+    if type(sym) == "string" and sym:match("^%d+[A-Z]?%.TW$") then
+        return sym .. "O"
+    end
+    return nil
 end
 
 local function shortenHolidayName(desc)
@@ -568,11 +607,15 @@ end
 -- 輕量 Log 機制（異常錯誤必寫入 last_error.txt；一般追蹤附開關與 40KB 上限）
 local function writeErrorLog(tag, err)
     pcall(function()
-        local f = io.open(ERROR_LOG, "w")
-        if f then
-            f:write(string.format("%s [%s] %s: %s\n", os.date("%Y-%m-%d %H:%M:%S"), APP_VERSION, tostring(tag), tostring(err)))
+        local f = io.open(ERROR_LOG, "a")
+        if not f then return end
+        if (f:seek("end") or 0) > 40000 then
             f:close()
+            f = io.open(ERROR_LOG, "w")
+            if not f then return end
         end
+        f:write(string.format("%s [%s] %s: %s\n", os.date("%Y-%m-%d %H:%M:%S"), APP_VERSION, tostring(tag), tostring(err)))
+        f:close()
     end)
 end
 
@@ -646,8 +689,19 @@ function App:mergePrefsTable(prefs, src)
                 prefs.custom_slots = copySlots(v)
                 changed = changed + 1
             elseif type(v) == type(dv) then
-                prefs[k] = v
-                changed = changed + 1
+                -- 字串型列舉欄位必須在 OPTS 選項內，避免雲端 config 打錯字造成異常
+                local allowed = OPTS[k]
+                if type(v) == "string" and allowed then
+                    local hit = false
+                    for _, a in ipairs(allowed) do
+                        if a == v then hit = true; break end
+                    end
+                    if not hit then v = nil end
+                end
+                if v ~= nil then
+                    prefs[k] = v
+                    changed = changed + 1
+                end
             end
         end
     end
@@ -672,6 +726,24 @@ function App:mergePrefsTable(prefs, src)
     if prefs.clock_height_pct ~= 0 then
         prefs.clock_height_pct = math.max(15, math.min(75, math.floor(prefs.clock_height_pct or 0)))
     end
+    -- 數值型欄位上下限保護（避免不合法負值或極端值導致異常刷新/排版）
+    if (prefs.full_refresh_every or 0) < 0 then prefs.full_refresh_every = DEFAULT_PREFS.full_refresh_every end
+    if (prefs.rotate_min or 0) < 1 then prefs.rotate_min = DEFAULT_PREFS.rotate_min end
+    if (prefs.stock_refresh_sec or 0) < 10 then prefs.stock_refresh_sec = DEFAULT_PREFS.stock_refresh_sec end
+    if (prefs.weather_refresh_min or 0) < 5 then prefs.weather_refresh_min = DEFAULT_PREFS.weather_refresh_min end
+    if (prefs.idle_return_sec or 0) < 0 then prefs.idle_return_sec = DEFAULT_PREFS.idle_return_sec end
+    if (prefs.nav_return_sec or 0) < 10 then prefs.nav_return_sec = DEFAULT_PREFS.nav_return_sec end
+    if (prefs.fl_auto_off_sec or 0) < 0 then prefs.fl_auto_off_sec = DEFAULT_PREFS.fl_auto_off_sec end
+    if (prefs.settings_auto_close_sec or 0) < 0 then prefs.settings_auto_close_sec = 0 end
+    prefs.text_scale       = math.max(50, math.min(150, math.floor(prefs.text_scale or 100)))
+    prefs.fl_touch_level   = math.max(0,  math.min(24,  math.floor(prefs.fl_touch_level or 10)))
+    prefs.cal_font_size    = math.max(10, math.min(36,  math.floor(prefs.cal_font_size or 19)))
+    prefs.top_font_size    = math.max(10, math.min(36,  math.floor(prefs.top_font_size or 19)))
+    prefs.three_focus_size = math.max(12, math.min(40,  math.floor(prefs.three_focus_size or 23)))
+    prefs.three_other_size = math.max(12, math.min(40,  math.floor(prefs.three_other_size or 20)))
+    prefs.clock_sub_size   = math.max(10, math.min(36,  math.floor(prefs.clock_sub_size or 18)))
+    prefs.wknd_fg_hex      = math.max(0,  math.min(255, math.floor(prefs.wknd_fg_hex or 0x00)))
+    prefs.wknd_bg_hex      = math.max(0,  math.min(255, math.floor(prefs.wknd_bg_hex or 0xDD)))
     return changed
 end
 
@@ -682,14 +754,18 @@ function App:loadPrefs(ctx)
     for k, v in pairs(DEFAULT_PREFS) do
         prefs[k] = (k == "custom_slots") and copySlots(v) or v
     end
-    local f = io.open(PREFS_PATH, "r")
-    if f then
-        local content = f:read("*a")
-        f:close()
-        if content and content ~= "" then
-            local ok, dec = pcall(json.decode, content)
-            if ok and type(dec) == "table" then
-                self:mergePrefsTable(prefs, dec)
+    -- 先讀主檔，解析失敗再退回 .bak（避免斷電寫壞導致設定歸零）
+    for _, path in ipairs({ PREFS_PATH, PREFS_PATH .. ".bak" }) do
+        local f = io.open(path, "r")
+        if f then
+            local content = f:read("*a")
+            f:close()
+            if content and content ~= "" then
+                local ok, dec = pcall(json.decode, content)
+                if ok and type(dec) == "table" then
+                    self:mergePrefsTable(prefs, dec)
+                    break
+                end
             end
         end
     end
@@ -702,8 +778,7 @@ function App:savePrefs(ctx)
     if not ctx or not ctx.prefs then return end
     local ok, encoded = pcall(json.encode, ctx.prefs)
     if ok and encoded then
-        local f = io.open(PREFS_PATH, "w")
-        if f then f:write(encoded); f:close() end
+        App.atomicWrite(PREFS_PATH, encoded, true)
     end
 end
 
@@ -731,13 +806,16 @@ function App:syncCloudConfig(ctx, force_apply)
     local cnt = self:mergePrefsTable(prefs, dec)
     self:applyTextPrefs(prefs)
     self:savePrefs(ctx)
-    pcall(function()
-        local wf = io.open(CLOUD_SIG_PATH, "w")
-        if wf then wf:write(body); wf:close() end
-    end)
+    pcall(App.atomicWrite, CLOUD_SIG_PATH, body, false)
     ctx.weather_data = nil
+    ctx.weather_retry_after = nil
+    ctx.weather_failed = nil
     ctx.quote_cache = {}
+    ctx.sym_alias = {}
     ctx.stock_sig = nil
+    ctx._clk_sz_cache = nil
+    -- 同步完雲端設定後立即補抓一次天氣，避免重繪後出現 15 秒空白
+    self:safeRun(ctx, "cloud_cfg_wx", function() self:refreshWeatherIfDue(ctx) end)
     touchLog(ctx, "cloud_config", "APPLIED keys=" .. tostring(cnt))
     return true, string.format("已套用雲端 config.json (%d項)", cnt)
 end
@@ -791,7 +869,7 @@ function App:httpGet(url, no_cache_buster, block_to, total_to)
         target = url .. sep .. "t=" .. os.time()
     end
     if socketutil and socketutil.set_timeout then
-        pcall(socketutil.set_timeout, socketutil, block_to or 4, total_to or 10)
+        pcall(socketutil.set_timeout, socketutil, block_to or 3, total_to or 6)
     end
     local sink_fn = (socketutil and socketutil.table_sink) and socketutil.table_sink(resp) or ltn12.sink.table(resp)
     local ok, _, code = pcall(https.request, {
@@ -807,9 +885,9 @@ function App:httpGet(url, no_cache_buster, block_to, total_to)
         pcall(socketutil.reset_timeout, socketutil)
     end
     if ok and code == 200 then
-        return table.concat(resp)
+        return table.concat(resp), 200
     end
-    return nil
+    return nil, (ok and type(code) == "number") and code or nil
 end
 
 function App:pickRefreshType(ctx, requested, is_clock_tick)
@@ -836,10 +914,33 @@ end
 -- 台灣國定假日（內建 2026-2027 + 自動線上抓取與整月查表快取）
 function App:getYearHolidayTable(ctx, year, force_fetch)
     ctx.holidays_by_year = ctx.holidays_by_year or {}
-    if not force_fetch and ctx.holidays_by_year[year] then
-        return ctx.holidays_by_year[year]
+    ctx.holiday_fallback_at = ctx.holiday_fallback_at or {}
+    ctx.holiday_offline = ctx.holiday_offline or {}
+    local now_ts = os.time()
+    local HOLIDAY_RETRY_SEC = 21600       -- 線上抓取失敗後，6 小時再重試
+    local HOLIDAY_TTL_SEC   = 30 * 86400  -- 線上資料超過 30 天視為過期重抓
+    local online = self:hasWifi()
+
+    local mem = ctx.holidays_by_year[year]
+    if not force_fetch and mem then
+        if ctx.holiday_offline[year] then
+            -- 離線快取：無網路時直接回傳（免重複讀磁碟）；一旦連上 Wi-Fi 立刻補抓，不鎖 6 小時
+            if not online then return mem end
+        else
+            local fb_at = ctx.holiday_fallback_at[year]
+            local need
+            if fb_at then
+                need = online and ((now_ts - fb_at) >= HOLIDAY_RETRY_SEC)
+            else
+                local fa = mem.fetched_at
+                need = online and (type(fa) == "number") and ((now_ts - fa) > HOLIDAY_TTL_SEC)
+            end
+            if not need then return mem end
+        end
     end
+
     local cache_path = PLUGIN_DIR .. string.format("holidays_%d.json", year)
+    local stale_disk = nil
     if not force_fetch then
         local f = io.open(cache_path, "r")
         if f then
@@ -847,20 +948,26 @@ function App:getYearHolidayTable(ctx, year, force_fetch)
             local ok, dec = pcall(json.decode, content or "")
             if ok and type(dec) == "table" and type(dec.holidays) == "table" then
                 dec.workdays = dec.workdays or {}
-                ctx.holidays_by_year[year] = dec
-                return dec
+                local fa = tonumber(dec.fetched_at)
+                if fa and (now_ts - fa) <= HOLIDAY_TTL_SEC then
+                    ctx.holidays_by_year[year] = dec
+                    ctx.holiday_fallback_at[year] = nil
+                    ctx.holiday_offline[year] = nil
+                    return dec
+                end
+                stale_disk = dec
             end
         end
     end
+
     ctx.holiday_fetch_tried = ctx.holiday_fetch_tried or {}
-    local now_ts = os.time()
-    if self:hasWifi() and (force_fetch or (now_ts - (ctx.holiday_fetch_tried[year] or 0)) > 21600) then
+    if online and (force_fetch or (now_ts - (ctx.holiday_fetch_tried[year] or 0)) >= HOLIDAY_RETRY_SEC) then
         ctx.holiday_fetch_tried[year] = now_ts
-        local body = self:httpGet(string.format("https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/%d.json", year), true)
+        local body = self:httpGet(string.format("https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/%d.json", year), true, 4, 8)
         if body and body ~= "" then
             local ok, list = pcall(json.decode, body)
             if ok and type(list) == "table" and #list > 300 then
-                local tbl = { holidays = {}, workdays = {} }
+                local tbl = { holidays = {}, workdays = {}, fetched_at = now_ts }
                 for _, item in ipairs(list) do
                     local ds = item.date
                     if type(ds) == "string" and #ds == 8 then
@@ -875,17 +982,23 @@ function App:getYearHolidayTable(ctx, year, force_fetch)
                     end
                 end
                 local eok, enc = pcall(json.encode, tbl)
-                if eok and enc then
-                    local wf = io.open(cache_path, "w")
-                    if wf then wf:write(enc); wf:close() end
-                end
+                if eok and enc then App.atomicWrite(cache_path, enc, false) end
                 ctx.holidays_by_year[year] = tbl
+                ctx.holiday_fallback_at[year] = nil
+                ctx.holiday_offline[year] = nil
                 return tbl
             end
         end
     end
-    local fallback = BUILTIN_TW_HOLIDAYS[year] or { holidays = {}, workdays = {} }
+
+    local fallback = stale_disk or mem or BUILTIN_TW_HOLIDAYS[year] or { holidays = {}, workdays = {} }
     ctx.holidays_by_year[year] = fallback
+    if not online then
+        ctx.holiday_offline[year] = true
+    else
+        ctx.holiday_offline[year] = nil
+        ctx.holiday_fallback_at[year] = now_ts
+    end
     return fallback
 end
 
@@ -965,23 +1078,37 @@ function App:formatWeatherFromData(prefs, wd)
     return table.concat(parts, " ")
 end
 
-function App:getWeatherText(ctx, force_fetch)
+-- peek=true：只讀快取、絕不連網（供 paintTo 使用，避免繪圖途中卡住 UI）
+function App:getWeatherText(ctx, force_fetch, peek)
     local prefs = self:loadPrefs(ctx)
     if not self:isWeatherEnabled(prefs) then return "" end
     if not self:hasWifi() then return "離線" end
 
+    if peek then
+        if ctx.weather_data then return self:formatWeatherFromData(prefs, ctx.weather_data) end
+        return ctx.weather_failed and "離線" or ""
+    end
+
     local cache_sec = (prefs.weather_refresh_min or 30) * 60
     local now_ts = os.time()
-    if not force_fetch and ctx.weather_data and (now_ts - ctx.weather_data.fetched_at) < cache_sec then
-        return self:formatWeatherFromData(prefs, ctx.weather_data)
-    end
     local lat = tonumber(prefs.wx_lat) or WEATHER_LAT
     local lon = tonumber(prefs.wx_lon) or WEATHER_LON
+    local wkey = string.format("%.4f,%.4f", lat, lon)
+    if not force_fetch then
+        if ctx.weather_data and (now_ts - ctx.weather_data.fetched_at) < cache_sec then
+            return self:formatWeatherFromData(prefs, ctx.weather_data)
+        end
+        -- 負快取：失敗後 3 分鐘內不重試（換地點時不受限）
+        if ctx.weather_retry_key == wkey and now_ts < (ctx.weather_retry_after or 0) then
+            if ctx.weather_data then return self:formatWeatherFromData(prefs, ctx.weather_data) end
+            return "離線"
+        end
+    end
     local url = string.format(
         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Asia%%2FTaipei&forecast_days=1",
         lat, lon
     )
-    local body = self:httpGet(url, true)
+    local body = self:httpGet(url, true, 3, 6)
     if body and body ~= "" then
         local ok, data = pcall(json.decode, body)
         if ok and data and data.current and type(data.current.temperature_2m) == "number" then
@@ -1000,14 +1127,28 @@ function App:getWeatherText(ctx, force_fetch)
                 fetched_at = now_ts,
             }
             ctx.net_failed = false
+            ctx.weather_failed = false
+            ctx.weather_retry_after = nil
             return self:formatWeatherFromData(prefs, ctx.weather_data)
         end
     end
+    ctx.weather_failed = true
+    ctx.weather_retry_key = wkey
+    ctx.weather_retry_after = now_ts + 180
     if ctx.weather_data then
-        ctx.weather_data.fetched_at = now_ts - cache_sec + 180
         return self:formatWeatherFromData(prefs, ctx.weather_data)
     end
     return "離線"
+end
+
+-- 由 onTick 或設定完成後呼叫：快取過期才連網；回傳 true 代表拿到了新資料
+function App:refreshWeatherIfDue(ctx)
+    local prefs = self:loadPrefs(ctx)
+    if not self:isWeatherEnabled(prefs) or not self:hasWifi() then return false end
+    local before = ctx.weather_data and ctx.weather_data.fetched_at
+    self:getWeatherText(ctx, false, false)
+    local after = ctx.weather_data and ctx.weather_data.fetched_at
+    return after ~= nil and after ~= before
 end
 
 function App:shiftMonth(year, month, delta)
@@ -1319,7 +1460,11 @@ function App:onSettingsClosed(ctx)
         ctx.prefs_need_fetch = false
         ctx.prefs_sched_changed = false
         self:savePrefs(ctx)
-        if fetch then ctx.quote_cache = {}; ctx.stock_sig = nil end
+        ctx._clk_sz_cache = nil
+        if fetch then ctx.quote_cache = {}; ctx.sym_alias = {}; ctx.stock_sig = nil end
+        if ctx.weather_data == nil then
+            self:safeRun(ctx, "settings_wx", function() self:refreshWeatherIfDue(ctx) end)
+        end
         if sched_changed then
             self:showScheduledView(ctx, "full")
         else
@@ -1457,7 +1602,7 @@ function App:showSlotListDialog(ctx)
         local idx = i
         local mark = (idx < grid.total) and "●" or ""
         cur[#cur + 1] = {
-            text = string.format("%s%d:%s", mark, idx + 1, tostring(prefs.custom_slots[idx]):gsub("%.TW$", "")),
+            text = string.format("%s%d:%s", mark, idx + 1, tostring(prefs.custom_slots[idx]):gsub("%.TWO?$", "")),
             callback = function()
                 app:closeSubDialogs(ctx)
                 app:promptEditSlot(ctx, idx)
@@ -1537,7 +1682,7 @@ function App:promptCustomLocation(ctx)
                         if lat_n and lon_n and lat_n >= -90 and lat_n <= 90 and lon_n >= -180 and lon_n <= 180 then
                             prefs.wx_city, prefs.wx_dist = "自訂", string.format("%.2f,%.2f", lat_n, lon_n)
                             prefs.wx_lat, prefs.wx_lon = lat_n, lon_n
-                            ctx.weather_data = nil; ctx.prefs_dirty = true
+                            ctx.weather_data = nil; ctx.weather_retry_after = nil; ctx.weather_failed = nil; ctx.prefs_dirty = true
                         else
                             local geo_url = "https://geocoding-api.open-meteo.com/v1/search?name=" .. urlEncode(s) .. "&count=1&language=zh&countryCode=TW"
                             local body = app:httpGet(geo_url, true)
@@ -1547,7 +1692,7 @@ function App:promptCustomLocation(ctx)
                                 prefs.wx_city = (type(r.admin1) == "string" and r.admin1 ~= "") and r.admin1 or "台灣"
                                 prefs.wx_dist = (type(r.name) == "string" and r.name ~= "") and r.name or s
                                 prefs.wx_lat, prefs.wx_lon = r.latitude, r.longitude
-                                ctx.weather_data = nil; ctx.prefs_dirty = true
+                                ctx.weather_data = nil; ctx.weather_retry_after = nil; ctx.weather_failed = nil; ctx.prefs_dirty = true
                             else
                                 UIManager:show(InfoMessage:new{ text = "查無「" .. s .. "」座標", timeout = 3 })
                             end
@@ -1576,7 +1721,7 @@ function App:showDistrictPicker(ctx, city_entry)
             callback = function()
                 app:closeSubDialogs(ctx)
                 prefs.wx_city, prefs.wx_dist, prefs.wx_lat, prefs.wx_lon = city_entry.city, d[1], d[2], d[3]
-                ctx.weather_data = nil; ctx.prefs_dirty = true; ctx.settings_editing = false
+                ctx.weather_data = nil; ctx.weather_retry_after = nil; ctx.weather_failed = nil; ctx.prefs_dirty = true; ctx.settings_editing = false
                 app:showSettingsDialog(ctx)
             end,
         }
@@ -1795,7 +1940,7 @@ function App:buildAdvancedPageRows(ctx, prefs, page, reopen, cyc, tog)
                 callback = function()
                     reopen(function()
                         for k, v in pairs(DEFAULT_PREFS) do prefs[k] = (k == "custom_slots") and copySlots(v) or v end
-                        ctx.weather_data = nil
+                        ctx.weather_data = nil; ctx.weather_retry_after = nil; ctx.weather_failed = nil
                     end, true, true)
                 end } },
             { { text = "一鍵回滾穩定版",
@@ -1884,8 +2029,10 @@ function App:showSettingsDialog(ctx)
                   end },
                 { text = "立即刷新畫面",
                   callback = function()
-                      ctx.prefs_dirty = false; ctx.weather_data = nil; ctx.quote_cache = {}; ctx.stock_sig = nil
+                      ctx.prefs_dirty = false; ctx.weather_data = nil; ctx.weather_retry_after = nil; ctx.weather_failed = nil
+                      ctx.quote_cache = {}; ctx.sym_alias = {}; ctx.stock_sig = nil; ctx._clk_sz_cache = nil
                       app:closeSettingsDialog(ctx)
+                      app:safeRun(ctx, "manual_wx", function() app:refreshWeatherIfDue(ctx) end)
                       app:redrawCurrentView(ctx, "full", true)
                   end },
             }
@@ -1970,7 +2117,7 @@ function App:computeTopCenterText(ctx, prefs)
     if dc ~= "" then dt_parts[#dt_parts + 1] = dc end
     if prefs.top_show_time then dt_parts[#dt_parts + 1] = self:formatTime12(now) end
     local left_txt = table.concat(dt_parts, " ")
-    local wx_txt = self:getWeatherText(ctx, false)
+    local wx_txt = self:getWeatherText(ctx, false, true)
     if left_txt ~= "" and wx_txt ~= "" then return left_txt .. " | " .. wx_txt
     elseif left_txt ~= "" then return left_txt
     elseif wx_txt ~= "" then return wx_txt
@@ -2097,18 +2244,30 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
 
         local tight = (prefs.clock_tight ~= false)
         local fill_pct = math.max(40, math.min(110, tonumber(prefs.clock_fill_pct) or 100))
-        local probe_sz = 100
-        local p_tw = TextWidget:new{ text = "88", face = getFaceRaw(probe_sz), bold = true }
-        local p_sz = p_tw:getSize()
-        if p_tw.free then p_tw:free() end
+        local sz_key = string.format("%s|%d|%d|%d|%d|%d|%s", eff_style, avail_w, c_avail_h, fill_pct, tight and 1 or 0, (ampm ~= "") and 1 or 0, FACE_NAME)
+        ctx._clk_sz_cache = ctx._clk_sz_cache or {}
+        local cached_sz = ctx._clk_sz_cache[sz_key]
+
+        local function measureProbe()
+            local probe_sz = 100
+            local p_tw = TextWidget:new{ text = "88", face = getFaceRaw(probe_sz), bold = true }
+            local p_sz = p_tw:getSize()
+            if p_tw.free then p_tw:free() end
+            return probe_sz, p_sz
+        end
 
         if eff_style == "stacked" then
             -- 直排雙層超大數字時鐘：上排 HH、下排 MM，吃滿整個直向電子紙高度
-            local ref_w = math.max(10, p_sz.w + (ampm ~= "" and p_sz.w * 0.34 or 0))
-            local line_ink_ref = math.max(10, p_sz.h * 0.76)
-            local ref_h = line_ink_ref * 2.12
-            local full_sz = math.min(probe_sz * (avail_w * 0.94 / ref_w), probe_sz * (c_avail_h * 0.94 / ref_h))
-            local final_sz = math.max(24, math.min(340, math.floor(full_sz * (fill_pct / 100))))
+            local final_sz = cached_sz
+            if not final_sz then
+                local probe_sz, p_sz = measureProbe()
+                local ref_w = math.max(10, p_sz.w + (ampm ~= "" and p_sz.w * 0.34 or 0))
+                local line_ink_ref = math.max(10, p_sz.h * 0.76)
+                local ref_h = line_ink_ref * 2.12
+                local full_sz = math.min(probe_sz * (avail_w * 0.94 / ref_w), probe_sz * (c_avail_h * 0.94 / ref_h))
+                final_sz = math.max(24, math.min(340, math.floor(full_sz * (fill_pct / 100))))
+                ctx._clk_sz_cache[sz_key] = final_sz
+            end
 
             local hh_tw = TextWidget:new{ text = hh_s, face = getFaceRaw(final_sz), bold = true }
             local mm_tw = TextWidget:new{ text = mm_s, face = getFaceRaw(final_sz), bold = true }
@@ -2149,10 +2308,15 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
         else
             -- 橫排經典小米大數字時鐘（中間冒號 : 改為幾何像素置中雙點，絕不偏移）
             local colon_ratio = tight and 0.20 or 0.28
-            local ref_w = math.max(10, p_sz.w * (2.0 + colon_ratio) + (ampm ~= "" and p_sz.w * 0.52 or 0))
-            local ref_h = math.max(10, p_sz.h * 0.78)
-            local full_sz = math.min(probe_sz * (avail_w * 0.95 / ref_w), probe_sz * (c_avail_h * 0.95 / ref_h))
-            local final_sz = math.max(20, math.min(280, math.floor(full_sz * (fill_pct / 100))))
+            local final_sz = cached_sz
+            if not final_sz then
+                local probe_sz, p_sz = measureProbe()
+                local ref_w = math.max(10, p_sz.w * (2.0 + colon_ratio) + (ampm ~= "" and p_sz.w * 0.52 or 0))
+                local ref_h = math.max(10, p_sz.h * 0.78)
+                local full_sz = math.min(probe_sz * (avail_w * 0.95 / ref_w), probe_sz * (c_avail_h * 0.95 / ref_h))
+                final_sz = math.max(20, math.min(280, math.floor(full_sz * (fill_pct / 100))))
+                ctx._clk_sz_cache[sz_key] = final_sz
+            end
 
             local hh_tw = TextWidget:new{ text = hh_s, face = getFaceRaw(final_sz), bold = true }
             local mm_tw = TextWidget:new{ text = mm_s, face = getFaceRaw(final_sz), bold = true }
@@ -2225,7 +2389,7 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
 
         local date_str = string.format("%04d/%02d/%02d 週%s", now.year, now.month, now.day, WDAY_ZH[now.wday] or "")
         paintCorner(dpos, date_str)
-        paintCorner(wpos, app:getWeatherText(ctx, false))
+        paintCorner(wpos, app:getWeatherText(ctx, false, true))
 
         if overlay_top_bar then
             local btn_h = Screen:scaleBySize(38)
@@ -2413,11 +2577,35 @@ end
 
 -- 股票抓取（Yahoo Finance 1m/5m，支援 2/4/6/8/12 格與純報價模式）
 function App:fetchQuoteWithChart(ctx, item, force_fetch, need_series, tight_to)
-    local symbol = item.code
+    local key = item.code
     ctx.quote_cache = ctx.quote_cache or {}
-    if not force_fetch and ctx.quote_cache[symbol] then
-        return ctx.quote_cache[symbol], true
+    ctx.sym_alias = ctx.sym_alias or {}
+    -- 熔斷或僅讀快取模式：force_fetch == false 時絕不連網，避免無快取時穿透卡死 UI
+    if not force_fetch then
+        local cached = ctx.quote_cache[key]
+        return cached, (cached ~= nil)
     end
+    local real = ctx.sym_alias[key] or key
+    local q, ok, reachable = self:_fetchQuoteSym(ctx, item, real, key, need_series, tight_to)
+    if ok then return q, true end
+    -- 上市 .TW 有收到伺服器回應（含 HTTP 404）卻查無資料 → 改試上櫃 .TWO 並記住別名
+    if reachable and real == key then
+        local alt = otcAlt(key)
+        if alt then
+            q, ok = self:_fetchQuoteSym(ctx, item, alt, key, need_series, tight_to)
+            if ok then
+                ctx.sym_alias[key] = alt
+                touchLog(ctx, "sym_alias", key .. " -> " .. alt)
+                return q, true
+            end
+        end
+    end
+    return nil, false
+end
+
+-- symbol=實際查詢代號；key=快取/設定用的原始代號。第三個回傳值：是否收到任何 HTTP 狀態碼回應
+function App:_fetchQuoteSym(ctx, item, symbol, key, need_series, tight_to)
+    local reachable = false
     local enc_sym = urlEncode(symbol)
     local ivls = need_series and { "1m", "5m" } or { "5m", "15m" }
     local urls = {
@@ -2426,7 +2614,12 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch, need_series, tight_to)
     }
 
     for _, url in ipairs(urls) do
-        local body = self:httpGet(url, false, tight_to and 3 or 4, tight_to and 6 or 10)
+        local body, http_code = self:httpGet(url, false, 3, 6)
+        if type(http_code) == "number" then
+            reachable = true
+            -- 若伺服器明確回傳 404（代號不存在於此市場），不必再打第二個 query2 網址
+            if http_code == 404 then break end
+        end
         if body and body ~= "" then
             local ok, data = pcall(json.decode, body)
             if ok and data and data.chart and data.chart.result and data.chart.result[1] then
@@ -2442,7 +2635,7 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch, need_series, tight_to)
                     local reg = meta.currentTradingPeriod and meta.currentTradingPeriod.regular or nil
                     local sess_start = (reg and type(reg.start) == "number") and reg.start or nil
                     local sess_end   = (reg and type(reg["end"]) == "number") and reg["end"] or nil
-                    if (not sess_start or not sess_end or sess_end <= sess_start) and (symbol == "^TWII" or symbol:match("%.TW$")) then
+                    if (not sess_start or not sess_end or sess_end <= sess_start) and (symbol == "^TWII" or symbol:match("%.TWO?$")) then
                         local d = os.date("*t", m_ts)
                         sess_start = os.time{ year = d.year, month = d.month, day = d.day, hour = 9, min = 0, sec = 0 }
                         sess_end   = os.time{ year = d.year, month = d.month, day = d.day, hour = 13, min = 30, sec = 0 }
@@ -2484,8 +2677,8 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch, need_series, tight_to)
                     local m_str  = os.date("%m/%d %H:%M", m_ts)
                     local is_flat = math.abs(diff) < 0.0001
                     local q = {
-                        name        = item.name or symbol:gsub("%.TW$", ""),
-                        code        = symbol,
+                        name        = item.name or (symbol:gsub("%.TWO?$", "")),
+                        code        = key,
                         arrow       = is_flat and "─" or ((diff > 0) and "▲" or "▼"),
                         is_up       = (diff > 0),
                         is_flat     = is_flat,
@@ -2507,19 +2700,19 @@ function App:fetchQuoteWithChart(ctx, item, force_fetch, need_series, tight_to)
                         market_date = m_date,
                         market_str  = m_str,
                     }
-                    ctx.quote_cache[symbol] = q
+                    ctx.quote_cache[key] = q
                     ctx.quote_fetched_at = os.time()
                     ctx.quote_updated_str = self:formatTime12(os.date("*t"))
-                    if symbol == FIXED_TWII.code or not ctx.quote_market_date then
+                    if key == FIXED_TWII.code or not ctx.quote_market_date then
                         ctx.quote_market_date = m_date
                         ctx.quote_market_str  = m_str
                     end
-                    return q, true
+                    return q, true, true
                 end
             end
         end
     end
-    return nil, false
+    return nil, false, reachable
 end
 
 local function fmtChartPrice(val, ref_prev, compact)
@@ -2907,6 +3100,11 @@ function App:closeView(ctx, is_manual, keep_timers)
         ctx.screen_widget = nil
     end
     ctx.current_mode = nil
+    ctx._gc_count = (ctx._gc_count or 0) + 1
+    if ctx._gc_count >= 10 then
+        ctx._gc_count = 0
+        collectgarbage("collect")
+    end
 end
 
 function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_tick)
@@ -2931,7 +3129,10 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
     for i, item in ipairs(active_stocks) do
         local try_net = do_fetch and (fail_streak < 2)
         local q, ok = app:fetchQuoteWithChart(ctx, item, try_net, show_chart, tight_to)
-        if not ok and try_net then fail_streak = fail_streak + 1 else fail_streak = 0 end
+        -- 熔斷：僅在實際連網時更新失敗計數；跳過的格子絕不歸零且絕不穿透連網
+        if try_net then
+            fail_streak = ok and 0 or (fail_streak + 1)
+        end
         if not q and ctx.quote_cache and ctx.quote_cache[item.code] then
             q, ok = ctx.quote_cache[item.code], true
         end
@@ -2954,9 +3155,13 @@ function App:showDashboard(ctx, is_manual, refresh_type, force_fetch, is_clock_t
         local q = quotes[i]
         sig_parts[#sig_parts + 1] = q and (q.price .. q.change .. #(q.series or {})) or "nil"
     end
-    local sig = table.concat(sig_parts, "|") .. "@" .. os.date("%H:%M")
+    -- 移除 @%H:%M：報價沒變動時不再每分鐘整頁重建，僅在跨分時局部更新頂列時鐘
+    local sig = table.concat(sig_parts, "|")
     if refresh_type == "ui" and ctx.current_mode == "stock" and ctx.screen_widget and ctx.stock_sig == sig then
         touchLog(ctx, "stock", "sig_unchanged_skip")
+        if ctx.rendered_min_key ~= os.date("%Y-%m-%d %H:%M") then
+            app:refreshClockAreaOnly(ctx)
+        end
         return true
     end
     ctx.stock_sig = sig
@@ -3342,6 +3547,14 @@ function App:onTick(ctx)
             self:showScheduledView(ctx, "full")
             return
         end
+    end
+
+    -- 天氣只在心跳連網（paintTo 僅讀快取）；拿到新資料時局部更新頂列/時鐘
+    local wx_ok, wx_new = self:safeRun(ctx, "weather_refresh", function()
+        return self:refreshWeatherIfDue(ctx)
+    end)
+    if wx_ok and wx_new and ctx.screen_widget then
+        self:refreshClockAreaOnly(ctx)
     end
 
     local target_cfg, in_sched = self:getScheduledTargetMode(ctx)
