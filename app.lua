@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.11.2 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
+-- twstock.koplugin | v1.11.3 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -31,7 +31,7 @@ if not ok_su then socketutil = nil end
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.11.2"
+local APP_VERSION = "v1.11.3"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -388,12 +388,39 @@ local function getFace(size)
 end
 
 local function getFaceRaw(size)
-    local sz = math.max(8, math.floor(size or 19))
+    local sz = math.max(8, math.min(260, math.floor(size or 19)))
     if FACE_NAME ~= "cfont" then
         local ok, face = pcall(Font.getFace, Font, FACE_NAME, sz)
         if ok and face then return face end
     end
-    return Font:getFace("cfont", sz)
+    local ok, face = pcall(Font.getFace, Font, "cfont", sz)
+    if ok and face then return face end
+    return Font:getFace("cfont", math.min(sz, 120))
+end
+
+-- 輕量實心/空白繪製元件（取代無子元件的 FrameContainer，避免 KOReader self[1]:getSize() 閃退）
+local BlankBox = Widget:extend{ width = 0, height = 0, bg = nil }
+function BlankBox:getSize()
+    return Geom:new{ w = math.max(0, self.width or 0), h = math.max(0, self.height or 0) }
+end
+function BlankBox:paintTo(bb, x, y)
+    if self.bg and (self.width or 0) > 0 and (self.height or 0) > 0 then
+        bb:paintRect(x, y, self.width, self.height, self.bg)
+    end
+end
+
+local DividerLine = Widget:extend{ width = 0, height = 4, thickness = 2 }
+function DividerLine:getSize()
+    return Geom:new{ w = math.max(0, self.width or 0), h = math.max(1, self.height or 4) }
+end
+function DividerLine:paintTo(bb, x, y)
+    local w = self.width or 0
+    local h = self.height or 4
+    local t = self.thickness or 2
+    if w > 0 and t > 0 then
+        local ly = y + math.max(0, math.floor((h - t) / 2))
+        bb:paintRect(x, ly, w, t, Blitbuffer.COLOR_BLACK)
+    end
 end
 
 local function getFontOptions()
@@ -1968,7 +1995,7 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
             width = btn_w, height = bar_h, padding = 0,
             bordersize = Screen:scaleBySize(2), color = Blitbuffer.COLOR_BLACK, background = Blitbuffer.COLOR_WHITE,
             CenterContainer:new{
-                dimen = { w = btn_w, h = bar_h },
+                dimen = Geom:new{ w = btn_w, h = bar_h },
                 TextWidget:new{ text = txt, face = getFace(math.min(21, math.max(16, top_sz))), bold = true },
             },
         }
@@ -1977,17 +2004,20 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
     local TopClock = Widget:extend{ width = mid_w, height = bar_h }
     function TopClock:getSize() return Geom:new{ w = self.width, h = self.height } end
     function TopClock:paintTo(bb, x, y)
-        self._paint_rect = Geom:new{ x = x, y = y, w = self.width, h = self.height }
-        bb:paintRect(x, y, self.width, self.height, Blitbuffer.COLOR_WHITE)
-        local txt = app:computeTopCenterText(ctx, prefs)
-        if txt == "" then return end
-        local tw = TextWidget:new{
-            text = txt, face = getFace(top_sz), bold = prefs.cal_bold,
-            max_width = self.width - Screen:scaleBySize(6),
-        }
-        local sz = tw:getSize()
-        tw:paintTo(bb, x + math.max(0, math.floor((self.width - sz.w) / 2)), y + math.max(0, math.floor((self.height - sz.h) / 2)))
-        if tw.free then tw:free() end
+        local widget_self = self
+        app:safeRun(ctx, "TopClock:paintTo", function()
+            widget_self._paint_rect = Geom:new{ x = x, y = y, w = widget_self.width, h = widget_self.height }
+            bb:paintRect(x, y, widget_self.width, widget_self.height, Blitbuffer.COLOR_WHITE)
+            local txt = app:computeTopCenterText(ctx, prefs)
+            if not txt or txt == "" then return end
+            local tw = TextWidget:new{
+                text = txt, face = getFace(top_sz), bold = prefs.cal_bold,
+                max_width = math.max(20, widget_self.width - Screen:scaleBySize(6)),
+            }
+            local sz = tw:getSize()
+            tw:paintTo(bb, x + math.max(0, math.floor((widget_self.width - sz.w) / 2)), y + math.max(0, math.floor((widget_self.height - sz.h) / 2)))
+            if tw.free then tw:free() end
+        end)
     end
     local top_mid = TopClock:new{}
     ctx.top_clock_widget = top_mid
@@ -2002,7 +2032,7 @@ function App:buildTopBar(ctx, grid_w, header_h, btn_w, left_label, right_label)
         table.insert(bar, FrameContainer:new{
             width = btn_w, height = bar_h, padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE,
             CenterContainer:new{
-                dimen = { w = btn_w, h = bar_h },
+                dimen = Geom:new{ w = btn_w, h = bar_h },
                 TextWidget:new{ text = bat_txt, face = getFace(math.min(20, math.max(15, top_sz))), bold = true },
             },
         })
@@ -2018,6 +2048,8 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
     local ClockPanel = Widget:extend{ width = panel_w, height = panel_h }
     function ClockPanel:getSize() return Geom:new{ w = self.width, h = self.height } end
     function ClockPanel:paintTo(bb, x, y)
+        local self = self
+        app:safeRun(ctx, "ClockPanel:paintTo", function()
         self._paint_rect = Geom:new{ x = x, y = y, w = self.width, h = self.height }
         bb:paintRect(x, y, self.width, self.height, Blitbuffer.COLOR_WHITE)
 
@@ -2101,8 +2133,9 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
             local asc_pad = math.floor(hh_sz.h * 0.13)
             local hh_x = x + math.max(2, math.floor((self.width - hh_sz.w) / 2))
             local mm_x = x + math.max(2, math.floor((self.width - mm_sz.w) / 2))
-            hh_tw:paintTo(bb, hh_x, box_top - asc_pad)
-            mm_tw:paintTo(bb, mm_x, box_top + ink_h + row_gap - asc_pad)
+            local top_draw_y = math.max(y, box_top - asc_pad)
+            hh_tw:paintTo(bb, hh_x, top_draw_y)
+            mm_tw:paintTo(bb, mm_x, math.max(y, top_draw_y + ink_h + row_gap))
             if ampm ~= "" then
                 local am_tw = TextWidget:new{ text = ampm, face = getFaceRaw(math.max(12, math.floor(final_sz * 0.22))), bold = true }
                 local am_sz = am_tw:getSize()
@@ -2150,7 +2183,7 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
             local free_y = math.max(0, c_avail_h - ink_h)
             local draw_x = x + math.max(2, math.floor((self.width - total_w) / 2))
             local box_top = y + eff_top_safe + math.floor(free_y * norm)
-            local text_y = box_top - math.floor(hh_sz.h * 0.13)
+            local text_y = math.max(y, box_top - math.floor(hh_sz.h * 0.13))
 
             hh_tw:paintTo(bb, draw_x, text_y)
             mm_tw:paintTo(bb, draw_x + hh_sz.w + colon_w, text_y)
@@ -2163,8 +2196,10 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
             local colon_adj = math.max(-20, math.min(20, tonumber(prefs.clock_colon_y) or 0))
             local cy = text_y + math.floor(hh_sz.h * (0.46 + colon_adj * 0.01))
             local spread = math.max(dot + Screen:scaleBySize(2), math.floor(ink_h * 0.23))
-            bb:paintRect(cx, cy - spread - math.floor(dot / 2), dot, dot, Blitbuffer.COLOR_BLACK)
-            bb:paintRect(cx, cy + spread - math.floor(dot / 2), dot, dot, Blitbuffer.COLOR_BLACK)
+            local d1_y = math.max(y, math.min(y + self.height - dot, cy - spread - math.floor(dot / 2)))
+            local d2_y = math.max(y, math.min(y + self.height - dot, cy + spread - math.floor(dot / 2)))
+            bb:paintRect(cx, d1_y, dot, dot, Blitbuffer.COLOR_BLACK)
+            bb:paintRect(cx, d2_y, dot, dot, Blitbuffer.COLOR_BLACK)
 
             if hh_tw.free then hh_tw:free() end
             if mm_tw.free then mm_tw:free() end
@@ -2209,10 +2244,11 @@ function App:buildClockPanelWidget(ctx, prefs, panel_w, panel_h, overlay_top_bar
             if bat then
                 local bt = TextWidget:new{ text = bat, face = getFace(18), bold = true }
                 local bsz = bt:getSize()
-                bt:paintTo(bb, x + self.width - bsz.w - Screen:scaleBySize(4), y + math.floor((btn_h - bsz.h) / 2))
+                bt:paintTo(bb, x + self.width - bsz.w - Screen:scaleBySize(4), y + math.max(0, math.floor((btn_h - bsz.h) / 2)))
                 if bt.free then bt:free() end
             end
         end
+        end)
     end
     local widget = ClockPanel:new{}
     ctx.clock_panel_widget = widget
@@ -2231,7 +2267,7 @@ function App:buildWeekdayRow(prefs, cell_w, wk_h, font_sz, c_wknd_fg, c_wknd_bg)
         table.insert(row, FrameContainer:new{
             width = cell_w, height = wk_h, padding = 0, bordersize = 0, background = wk_bg,
             CenterContainer:new{
-                dimen = { w = cell_w, h = wk_h },
+                dimen = Geom:new{ w = cell_w, h = wk_h },
                 TextWidget:new{ text = wn, face = getFace(font_sz), bold = true, fgcolor = wk_fg },
             },
         })
@@ -2241,7 +2277,7 @@ end
 
 function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_rest_day, is_national_holiday)
     if not valid then
-        return FrameContainer:new{ width = w, height = h, padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE }
+        return BlankBox:new{ width = w, height = h }
     end
     local style = prefs.style_mode or "high_contrast"
     local bg, fg, border, b_color = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK, 0, Blitbuffer.COLOR_BLACK
@@ -2263,7 +2299,7 @@ function App:buildDayCell(prefs, w, h, text_str, font_size, valid, is_today, is_
     return FrameContainer:new{
         width = w, height = h, padding = 0, bordersize = border, color = b_color, background = bg,
         CenterContainer:new{
-            dimen = { w = math.max(4, w - border * 2), h = math.max(4, h - border * 2) },
+            dimen = Geom:new{ w = math.max(4, w - border * 2), h = math.max(4, h - border * 2) },
             TextWidget:new{ text = text_str, face = getFace(font_size), bold = prefs.cal_bold, fgcolor = fg },
         },
     }
@@ -2593,6 +2629,8 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
     local ChartWidget = Widget:extend{ width = chart_w, height = chart_h, st = st }
     function ChartWidget:getSize() return Geom:new{ w = self.width, h = self.height } end
     function ChartWidget:paintTo(bb, x, y)
+        local self = self
+        local ok_p, err_p = xpcall(function()
         local s = self.st
         local pad_top, pad_right = Screen:scaleBySize(4), Screen:scaleBySize(4)
         local ox = x + s.left_w
@@ -2720,6 +2758,8 @@ function App:buildChartWidget(prefs, quote, chart_w, chart_h, compact)
             paintHL(idxToX(s.hi_idx), valToY(s.hi_v), s.hi_tw, s.hl_mode ~= "bottom")
             if s.lo_tw then paintHL(idxToX(s.lo_idx), valToY(s.lo_v), s.lo_tw, s.hl_mode == "top") end
         end
+        end, debug.traceback)
+        if not ok_p then writeErrorLog("ChartWidget:paintTo", err_p) end
     end
     return ChartWidget:new{}
 end
@@ -2758,7 +2798,7 @@ function App:buildBrokerTile(prefs, item, quote, card_w, card_h, total_cards)
         bordersize = Screen:scaleBySize(2), radius = Screen:scaleBySize(5),
         color = badge_bc, background = badge_bg,
         CenterContainer:new{
-            dimen = { w = math.max(20, inner_w - Screen:scaleBySize(12)), h = bsz.h + Screen:scaleBySize(4) },
+            dimen = Geom:new{ w = math.max(20, inner_w - Screen:scaleBySize(12)), h = bsz.h + Screen:scaleBySize(4) },
             badge_tw,
         },
     }
@@ -2789,7 +2829,7 @@ function App:buildBrokerTile(prefs, item, quote, card_w, card_h, total_cards)
         bordersize = Screen:scaleBySize(is_dense and 2 or 3),
         radius = Screen:scaleBySize(is_dense and 6 or 9),
         color = Blitbuffer.COLOR_BLACK, background = Blitbuffer.COLOR_WHITE,
-        CenterContainer:new{ dimen = { w = inner_w, h = math.max(20, card_h - pad * 2) }, content },
+        CenterContainer:new{ dimen = Geom:new{ w = inner_w, h = math.max(20, card_h - pad * 2) }, content },
     }
 end
 
@@ -3022,8 +3062,8 @@ function App:buildMonthGridRows(ctx, prefs, months, grid_w, sec_h, start_y, pad_
     local now = os.date("*t")
     local rows_n = math.max(1, math.floor(#months / 3))
     local col_gap, row_gap = Screen:scaleBySize(12), Screen:scaleBySize(6)
-    local block_w = math.floor((grid_w - col_gap * 2) / 3)
-    local block_h = math.floor((sec_h - row_gap * (rows_n - 1)) / rows_n)
+    local block_w = math.max(42, math.floor((grid_w - col_gap * 2) / 3))
+    local block_h = math.max(80, math.floor((sec_h - row_gap * (rows_n - 1)) / rows_n))
     local title_h = Screen:scaleBySize(26)
     local day_w   = math.floor(block_w / 7)
     local show_wk = is_full_year and (prefs.year_wd_header == true) or (prefs.year_wd_header ~= false)
@@ -3051,7 +3091,7 @@ function App:buildMonthGridRows(ctx, prefs, months, grid_w, sec_h, start_y, pad_
                     width = day_w * 7, height = title_h, padding = 0, bordersize = 0,
                     background = is_cur_m and Blitbuffer.COLOR_BLACK or title_bg_norm,
                     CenterContainer:new{
-                        dimen = { w = day_w * 7, h = title_h },
+                        dimen = Geom:new{ w = day_w * 7, h = title_h },
                         TextWidget:new{
                             text = title_txt, face = getFace(is_full_year and 21 or 19), bold = true,
                             fgcolor = is_cur_m and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
@@ -3129,11 +3169,7 @@ function App:showYearCalendar(ctx, refresh_type, is_clock_tick)
 
         local function makeDivider()
             if prefs.clock_divider == false then return VerticalSpan:new{ width = div_h } end
-            return FrameContainer:new{
-                width = grid_w, height = div_h, padding_top = math.floor(div_h / 2) - 1, padding_bottom = 0,
-                padding_left = 0, padding_right = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE,
-                FrameContainer:new{ width = grid_w, height = 2, padding = 0, bordersize = 0, background = Blitbuffer.COLOR_BLACK },
-            }
+            return DividerLine:new{ width = grid_w, height = div_h, thickness = 2 }
         end
 
         if clk_pos == "top" then
@@ -3245,7 +3281,7 @@ function App:showThreeMonthCalendar(ctx, focus_year, focus_month, refresh_type, 
             width = cell_w * 7, height = m_title_h, padding = 0, bordersize = 0,
             background = is_focus and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
             CenterContainer:new{
-                dimen = { w = cell_w * 7, h = m_title_h },
+                dimen = Geom:new{ w = cell_w * 7, h = m_title_h },
                 TextWidget:new{
                     text = string.format("%d 年 %02d 月%s", y, m, app:buildMonthHolidaySummary(ctx, y, m, dim)),
                     face = getFace(19), bold = true, max_width = cell_w * 7 - Screen:scaleBySize(10),
