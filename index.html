@@ -5,375 +5,220 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Kindle / iPhone 共用看板 (v1.11.2 模擬器)</title>
+<title>Kindle Voyage 1:1 模擬器 (v1.11.4)</title>
 <style>
-  :root {
-    --wknd-bg: #DDDDDD;
-    --wknd-fg: #000000;
-    --cal-weight: 900;
-    --text-scale: 1;
-    --top-scale: 1;
-  }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body {
-    width: 100%; height: 100%; background: #e6e6e6; color: #000;
+    width: 100%; height: 100%; background: #dcdcdc; color: #000;
     font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
     overflow: hidden; user-select: none;
   }
-  body.full-bleed { background: #fff; }
 
+  /* 桌面佈局：左側 1:1 Kindle Voyage (1072×1448) 畫面，右側與 app.lua 相同的雙層設定介面 */
   #workspace {
     width: 100%; height: 100%;
     display: flex; align-items: center; justify-content: center; gap: 16px;
-    padding: 0;
+    padding: 10px 14px;
   }
-  body.pc-dock-on #workspace { padding: 10px 14px; }
+  body.dock-hidden #workspace { padding: 8px; }
 
   #shell {
-    width: 100%; height: 100%; background: #fff;
-    display: flex; flex-direction: column; overflow: hidden;
-    position: relative; flex-shrink: 0;
-  }
-  /* Kindle Voyage 3:4 比例模擬框 */
-  body.kindle-frame #shell {
-    width: min(100vw, calc(100vh * 0.75));
-    height: min(100vh, calc(100vw / 0.75));
-    border: 4px solid #222;
-    border-radius: 14px;
+    position: relative; overflow: hidden; background: #fff; flex-shrink: 0;
+    border: 4px solid #222; border-radius: 14px;
     box-shadow: 0 8px 28px rgba(0,0,0,0.22);
+    width: min(calc(100vw - 398px), calc((100vh - 20px) * 1072 / 1448));
+    height: min(calc(100vh - 20px), calc((100vw - 398px) * 1448 / 1072));
   }
-  body.pc-dock-on.kindle-frame #shell {
-    width: min(calc(100vw - 380px), calc((100vh - 20px) * 0.75));
-    height: min(calc(100vh - 20px), calc((100vw - 380px) / 0.75));
-  }
-
-  /* 桌面版右側即時調校欄（固定頂部/底部，中間捲動，永遠不會裁切按鈕） */
-  #pc-dock {
-    display: none;
-    width: 350px; height: min(calc(100vh - 20px), 880px);
-    background: #fff; border: 2px solid #222; border-radius: 12px;
-    padding: 0; flex-direction: column;
-    overflow: hidden; flex-shrink: 0;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.12);
-  }
-  .dock-head {
-    padding: 8px 10px 6px; border-bottom: 2px solid #000; flex-shrink: 0;
-    text-align: center; font-size: 14px; font-weight: 900; background: #fff;
-  }
-  .dock-body {
-    flex: 1 1 auto; min-height: 0; overflow-y: auto;
-    padding: 7px 10px; display: flex; flex-direction: column; gap: 5px;
-  }
-  .dock-foot {
-    padding: 7px 10px 8px; border-top: 2px solid #000; flex-shrink: 0;
-    display: flex; flex-direction: column; gap: 5px; background: #fff;
-  }
-  body.pc-dock-on #pc-dock { display: flex; }
-  @media (max-width: 860px) {
-    body.pc-dock-on #pc-dock { display: none !important; }
-    body.pc-dock-on #workspace { padding: 0; }
-    body.pc-dock-on.kindle-frame #shell {
-      width: min(100vw, calc(100vh * 0.75));
-      height: min(100vh, calc(100vw / 0.75));
-    }
+  body.dock-hidden #shell {
+    width: min(calc(100vw - 16px), calc((100vh - 16px) * 1072 / 1448));
+    height: min(calc(100vh - 16px), calc((100vw - 16px) * 1448 / 1072));
   }
 
-  #app {
-    width: 100%; height: 100%; display: flex; flex-direction: column;
-    background: #fff; position: relative;
-    padding: max(6px, env(safe-area-inset-top)) 8px max(6px, env(safe-area-inset-bottom));
+  /* 1:1 Kindle Voyage 實體像素畫布 (1072×1448 @ 300 DPI, scaleBySize = 1.875) */
+  #kindle-stage {
+    position: absolute; top: 0; left: 0;
+    width: 1072px; height: 1448px;
+    transform-origin: top left;
+    background: #fff; color: #000; overflow: hidden;
   }
-  body.kindle-frame #app { padding: 8px 10px; }
-
+  #kindle-stage.eink-on {
+    filter: grayscale(100%) contrast(1.06) brightness(0.99);
+  }
   .eink-flash { animation: flash 0.22s ease; }
   .eink-partial-flash { animation: partialFlash 0.16s ease; }
   @keyframes flash { 0% { filter: invert(1); } 100% { filter: invert(0); } }
   @keyframes partialFlash { 0% { opacity: 0.35; } 100% { opacity: 1; } }
 
-  /* 統一頂部狀態列：標準列 / 浮動覆蓋（零頂部佔位） */
-  .top-bar {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 6px; min-height: 34px; flex-shrink: 0; margin-bottom: 4px;
-    position: relative; z-index: 5;
+  /* 右側設定面板（1:1 對應 app.lua 快速面板 ⇄ 進階六分頁設定） */
+  #pc-dock {
+    width: 360px; height: min(calc(100vh - 20px), 880px);
+    background: #fff; border: 2px solid #222; border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.14);
   }
-  .top-bar.overlay {
-    position: absolute; top: 6px; left: 8px; right: 8px;
-    min-height: 30px; margin-bottom: 0; pointer-events: none;
+  body.dock-hidden #pc-dock { display: none; }
+  @media (max-width: 880px) {
+    #workspace { padding: 0; gap: 0; }
+    #pc-dock { display: none !important; }
+    #shell {
+      width: min(100vw, calc(100vh * 1072 / 1448)) !important;
+      height: min(100vh, calc(100vw * 1448 / 1072)) !important;
+      border-width: 2px; border-radius: 8px;
+    }
   }
-  .top-bar.overlay .nav-btn,
-  .top-bar.overlay .bat-badge,
-  .top-bar.overlay .top-center { pointer-events: auto; }
-  .top-bar.overlay .top-center { background: transparent; }
 
-  .nav-btn {
-    min-width: 52px; width: 52px; height: 30px; border: 2px solid #000; background: #fff; color: #000;
-    font-size: 13px; font-weight: 900; border-radius: 5px; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; padding: 0 5px; flex-shrink: 0;
+  .dock-head {
+    padding: 8px 10px 6px; border-bottom: 2px solid #000; flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 5px; background: #fff;
   }
-  .nav-btn:active { background: #000; color: #fff; }
-  .nav-spacer { width: 52px; height: 30px; flex-shrink: 0; }
-  .top-center {
-    flex: 1; min-height: 30px; display: flex; align-items: center; justify-content: center;
-    font-size: calc(13.5px * var(--top-scale)); font-weight: 900;
+  .dock-title { text-align: center; font-size: 13.5px; font-weight: 900; line-height: 1.25; }
+  .dock-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .dock-foot {
+    padding: 7px 10px 8px; border-top: 2px solid #000; flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 5px; background: #f8f8f8;
+  }
+
+  /* Kindle 畫布內元件樣式（座標與尺寸全由 JS 依 app.lua 精確像素計算） */
+  .k-root { position: relative; width: 1072px; height: 1448px; background: #fff; overflow: hidden; }
+  .k-topbar { display: flex; align-items: center; }
+  .k-btn {
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; color: #000; font-weight: 900; cursor: pointer; flex-shrink: 0;
+  }
+  .k-btn:active { background: #000; color: #fff; }
+  .k-top-mid {
+    display: flex; align-items: center; justify-content: center; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-    text-align: center;
+    background: #fff; color: #000;
   }
-  .bat-badge {
-    font-size: calc(13px * var(--top-scale)); font-weight: 900; padding: 2px 4px;
-    flex-shrink: 0; cursor: pointer; text-align: right; min-width: 42px;
-    background: rgba(255,255,255,0.85); border-radius: 4px;
+  .k-bat {
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; color: #000; font-weight: 900; cursor: pointer; flex-shrink: 0;
   }
 
-  /* 混合版面（大數字時鐘 + 3/6/9 個月日曆） */
-  .combo-wrap {
-    flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 4px;
+  .k-clock-panel {
+    position: relative; background: #fff; overflow: hidden; cursor: pointer; flex-shrink: 0;
   }
-  .clock-panel {
-    position: relative; width: 100%;
-    min-height: 0; cursor: pointer; overflow: hidden;
-  }
-  .clock-divider {
-    width: 100%; height: 2px; background: #000; flex-shrink: 0;
-  }
-  .clock-digits-wrap {
+  .k-clock-wrap {
     position: absolute; left: 0; right: 0;
     display: flex; align-items: center; justify-content: center;
     pointer-events: none;
   }
-  .clock-digits {
-    font-weight: 900; line-height: 0.82; letter-spacing: -0.045em;
-    color: #000; text-align: center; white-space: nowrap;
+  .k-clock-digits {
+    font-weight: 900; line-height: 0.82; color: #000; white-space: nowrap;
     font-variant-numeric: tabular-nums;
     display: inline-flex; align-items: center; justify-content: center;
   }
-  .clock-digits.normal-track { letter-spacing: -0.015em; }
-  .clock-digits.stacked {
-    flex-direction: column; line-height: 0.80; gap: 0.06em;
+  .k-clock-digits.stacked { flex-direction: column; line-height: 0.82; }
+  .k-clock-digits.stacked .k-clk-colon { display: none; }
+  .k-clk-row { display: inline-flex; align-items: baseline; justify-content: center; }
+  .k-clk-num { display: inline-block; line-height: 0.82; }
+  .k-clk-colon {
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .clock-digits.stacked .clk-colon { display: none; }
-  .clk-row { display: inline-flex; align-items: baseline; justify-content: center; }
-  .clk-num { display: inline-block; line-height: 0.82; }
-  .clk-colon {
-    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-    flex-shrink: 0;
+  .k-clk-dot { display: block; background: #000; }
+  .k-clk-ampm { font-weight: 900; align-self: flex-end; line-height: 1.0; }
+  .k-clk-corner {
+    position: absolute; font-weight: 900; color: #000; line-height: 1.15;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; z-index: 2;
   }
-  .clk-dot { display: block; background: #000; border-radius: 1px; }
-  .clock-ampm {
-    font-size: 0.26em; font-weight: 900; margin-left: 5px; letter-spacing: 0;
-    align-self: flex-end; line-height: 1.05;
+  .k-ov-btn {
+    position: absolute; display: flex; align-items: center; justify-content: center;
+    background: #fff; color: #000; font-weight: 900; cursor: pointer; z-index: 4;
   }
-  .clock-digits.stacked .clock-ampm { font-size: 0.22em; margin-left: 4px; }
-  .clock-corner {
-    position: absolute; font-weight: 900; color: #000;
-    line-height: 1.15; white-space: nowrap; pointer-events: none;
-    max-width: 96%; overflow: hidden; text-overflow: ellipsis;
-    z-index: 2;
+  .k-ov-btn:active { background: #000; color: #fff; }
+  .k-ov-bat {
+    position: absolute; display: flex; align-items: center; justify-content: flex-end;
+    color: #000; font-weight: 900; cursor: pointer; z-index: 4;
   }
-  .pos-tl { top: 2px; left: 4px; text-align: left; }
-  .pos-tr { top: 2px; right: 4px; text-align: right; }
-  .pos-tc { top: 2px; left: 50%; transform: translateX(-50%); text-align: center; }
-  .pos-bl { bottom: 2px; left: 4px; text-align: left; }
-  .pos-br { bottom: 2px; right: 4px; text-align: right; }
-  .pos-bc { bottom: 2px; left: 50%; transform: translateX(-50%); text-align: center; }
+  .k-divider { width: 100%; display: flex; align-items: center; background: #fff; flex-shrink: 0; }
+  .k-divider-line { width: 100%; height: 2px; background: #000; }
 
-  /* 月曆網格（支援 12 / 9 / 6 / 3 月共用） */
-  .cal-section {
-    display: grid; grid-template-columns: repeat(3, 1fr);
-    gap: 4px 8px; min-height: 0;
+  .k-cal-grid { display: flex; flex-direction: column; align-items: flex-start; flex-shrink: 0; }
+  .k-cal-row { display: flex; align-items: flex-start; }
+  .k-mblock { display: flex; flex-direction: column; cursor: pointer; flex-shrink: 0; }
+  .k-mtitle {
+    display: flex; align-items: center; justify-content: center; font-weight: 900;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .m-block { display: flex; flex-direction: column; min-height: 0; cursor: pointer; }
-  .m-title {
-    font-size: calc(14px * var(--text-scale)); font-weight: 900; padding: 1px 4px; margin-bottom: 1px;
-    border-bottom: 2px solid #000; line-height: 1.2; text-align: center;
-    background: #efefef; color: #000;
-  }
-  .m-title.cur { background: #000; color: #fff; border-bottom: none; }
-  .m-title.plain { background: #fff; text-align: left; }
-  .yr-wk {
-    display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
-    font-size: calc(10px * var(--text-scale)); font-weight: 900; line-height: 1.2;
-  }
-  .d-grid {
-    flex: 1; display: grid; grid-template-columns: repeat(7, 1fr);
-    grid-template-rows: repeat(6, 1fr); align-items: center; justify-items: center;
-  }
-  .d-cell {
-    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-    font-size: calc(12px * var(--text-scale)); font-weight: var(--cal-weight); line-height: 1;
-  }
-  .d-cell.rest { background: var(--wknd-bg); color: var(--wknd-fg); }
-  .d-cell.holiday { outline: 1px solid #000; outline-offset: -1px; }
-  .style-pure .d-cell.rest { background: #fff; color: #000; outline: 1px solid #666; outline-offset: -1px; }
-  .style-pure .d-cell.holiday { outline: 2px solid #000; outline-offset: -2px; }
-  .style-classic .d-cell.rest { background: #fff; color: #777; font-weight: 600; }
-  .style-classic .d-cell.holiday { outline: 1px solid #777; outline-offset: -1px; }
-  .d-cell.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
-
-  /* 上中下三個月放大視圖 */
-  .three-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; cursor: pointer; }
-  .tm-card {
-    flex: 1; border: 1.5px solid #000; border-radius: 6px; padding: 3px 4px;
-    display: flex; flex-direction: column; min-height: 0; background: #fff;
-  }
-  .tm-card.focus { border-width: 3px; }
-  .tm-title {
-    text-align: center; font-size: calc(14px * var(--text-scale)); font-weight: 900;
-    padding: 2px 4px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .tm-card.focus .tm-title { background: #000; color: #fff; }
-  .tm-wk {
-    display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
-    font-size: 12px; font-weight: 900; padding: 1px 0;
-  }
-  .tm-days {
-    flex: 1; display: grid; grid-template-columns: repeat(7, 1fr);
-    grid-template-rows: repeat(6, 1fr); align-items: center; justify-items: center;
-  }
-  .tm-day {
-    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
-    font-size: calc(16px * var(--text-scale)); font-weight: var(--cal-weight); line-height: 1;
-  }
-  .tm-card.focus .tm-day { font-size: calc(19px * var(--text-scale)); }
-  .tm-day.rest { background: var(--wknd-bg); color: var(--wknd-fg); }
-  .tm-day.holiday { outline: 1px solid #000; outline-offset: -1px; }
-  .style-pure .tm-day.rest { background: #fff; color: #000; outline: 1px solid #666; outline-offset: -1px; }
-  .style-pure .tm-day.holiday { outline: 2px solid #000; outline-offset: -2px; }
-  .style-classic .tm-day.rest { background: #fff; color: #777; font-weight: 600; }
-  .tm-day.today { background: #000 !important; color: #fff !important; font-weight: 900; outline: none !important; }
-
-  /* 看盤視圖（支援 2/4/6/8/12 格＋台灣券商純報價模式） */
-  .stock-wrap { flex: 1; display: flex; flex-direction: column; gap: 5px; min-height: 0; cursor: pointer; }
-  .stock-grid { flex: 1; display: grid; grid-template-columns: 1fr; grid-template-rows: repeat(2, 1fr); gap: 8px; min-height: 0; }
-  .stock-grid.quad   { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); gap: 7px; }
-  .stock-grid.grid6  { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(3, 1fr); gap: 6px; }
-  .stock-grid.grid8  { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(4, 1fr); gap: 5px; }
-  .stock-grid.grid12 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); gap: 5px; }
-  .stock-card {
-    border: 3px solid #000; border-radius: 10px; padding: 8px 10px;
-    display: flex; flex-direction: column; justify-content: space-between; min-height: 0; min-width: 0; background: #fff;
-    overflow: hidden;
-  }
-  .stock-grid.quad .stock-card,
-  .stock-grid.grid6 .stock-card,
-  .stock-grid.grid8 .stock-card { border-width: 2px; border-radius: 8px; padding: 5px 7px; }
-  .stock-grid.grid12 .stock-card { border-width: 2px; border-radius: 6px; padding: 4px 5px; }
-  .s-header { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; min-width: 0; }
-  .s-name { font-size: calc(17px * var(--text-scale)); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .s-meta { font-size: calc(11px * var(--text-scale)); font-weight: 800; color: #222; white-space: nowrap; }
-  .stock-grid.quad .s-name, .stock-grid.grid6 .s-name, .stock-grid.grid8 .s-name { font-size: calc(13px * var(--text-scale)); }
-  .stock-grid.quad .s-meta, .stock-grid.grid6 .s-meta, .stock-grid.grid8 .s-meta { font-size: calc(9.5px * var(--text-scale)); }
-  .s-main { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin: 2px 0; min-width: 0; }
-  .s-price { font-size: calc(28px * var(--text-scale)); font-weight: 900; letter-spacing: -0.8px; font-variant-numeric: tabular-nums; }
-  .s-badge {
-    font-size: calc(13.5px * var(--text-scale)); font-weight: 900; padding: 2px 7px;
-    border: 2px solid #000; border-radius: 6px; white-space: nowrap; font-variant-numeric: tabular-nums;
-  }
-  .stock-grid.quad .s-price, .stock-grid.grid6 .s-price, .stock-grid.grid8 .s-price { font-size: calc(19px * var(--text-scale)); }
-  .stock-grid.quad .s-badge, .stock-grid.grid6 .s-badge, .stock-grid.grid8 .s-badge { font-size: calc(10.5px * var(--text-scale)); padding: 1px 4px; }
-  .s-badge.up { background: #000; color: #fff; border-color: #000; }
-  .s-badge.down { background: #fff; color: #000; border-color: #000; }
-  .s-badge.flat { background: #fff; color: #444; border-color: #777; }
-  .chart-box { flex: 1; width: 100%; min-height: 40px; position: relative; }
-  canvas { width: 100%; height: 100%; display: block; }
-
-  /* 台灣券商純報價卡片（無走勢圖模式：三竹/券商多格風格） */
-  .stock-card.broker-tile {
-    align-items: center; justify-content: center; text-align: center; gap: 4px;
-  }
-  .broker-tile .b-name {
-    font-weight: 900; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15;
-  }
-  .broker-tile .b-price {
-    font-weight: 900; letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums;
-    width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .broker-tile .b-badge {
-    width: 100%; font-weight: 900; border: 2px solid #000; border-radius: 5px;
-    padding: 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums; line-height: 1.15;
-  }
-  .broker-tile .b-badge.up { background: #000; color: #fff; border-color: #000; }
-  .broker-tile .b-badge.down { background: #fff; color: #000; border-color: #000; }
-  .broker-tile .b-badge.flat { background: #fff; color: #444; border-color: #777; }
-  .broker-tile .b-meta {
-    width: 100%; font-weight: 700; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.1;
-  }
-  .stock-grid.dual .broker-tile .b-name  { font-size: calc(22px * var(--text-scale)); }
-  .stock-grid.dual .broker-tile .b-price { font-size: calc(44px * var(--text-scale)); }
-  .stock-grid.dual .broker-tile .b-badge { font-size: calc(20px * var(--text-scale)); padding: 5px 8px; }
-  .stock-grid.dual .broker-tile .b-meta  { font-size: calc(14px * var(--text-scale)); }
-  .stock-grid.quad .broker-tile .b-name  { font-size: calc(18px * var(--text-scale)); }
-  .stock-grid.quad .broker-tile .b-price { font-size: calc(34px * var(--text-scale)); }
-  .stock-grid.quad .broker-tile .b-badge { font-size: calc(15px * var(--text-scale)); padding: 4px 6px; }
-  .stock-grid.quad .broker-tile .b-meta  { font-size: calc(12px * var(--text-scale)); }
-  .stock-grid.grid6 .broker-tile .b-name  { font-size: calc(16px * var(--text-scale)); }
-  .stock-grid.grid6 .broker-tile .b-price { font-size: calc(28px * var(--text-scale)); }
-  .stock-grid.grid6 .broker-tile .b-badge { font-size: calc(13.5px * var(--text-scale)); }
-  .stock-grid.grid6 .broker-tile .b-meta  { font-size: calc(11px * var(--text-scale)); }
-  .stock-grid.grid8 .broker-tile { gap: 2px; }
-  .stock-grid.grid8 .broker-tile .b-name  { font-size: calc(14px * var(--text-scale)); }
-  .stock-grid.grid8 .broker-tile .b-price { font-size: calc(24px * var(--text-scale)); }
-  .stock-grid.grid8 .broker-tile .b-badge { font-size: calc(12px * var(--text-scale)); padding: 2px 4px; }
-  .stock-grid.grid8 .broker-tile .b-meta  { font-size: calc(10px * var(--text-scale)); }
-  .stock-grid.grid12 .broker-tile { gap: 2px; }
-  .stock-grid.grid12 .broker-tile .b-name  { font-size: calc(13px * var(--text-scale)); }
-  .stock-grid.grid12 .broker-tile .b-price { font-size: calc(19px * var(--text-scale)); }
-  .stock-grid.grid12 .broker-tile .b-badge { font-size: calc(11px * var(--text-scale)); padding: 2px 3px; border-width: 1.5px; }
-  .stock-grid.grid12 .broker-tile .b-meta  { font-size: calc(9.5px * var(--text-scale)); }
-  .btn-row-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-  .stock-hint {
-    text-align: center; font-size: 11px; font-weight: 800; color: #111;
-    padding-top: 2px; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .k-wk-row, .k-day-row { display: flex; align-items: center; }
+  .k-cell {
+    display: flex; align-items: center; justify-content: center; line-height: 1;
+    flex-shrink: 0; overflow: hidden;
   }
 
-  /* 彈出面板與控制項（頂部固定、中間捲動、「完成並套用」永遠固定在底部可見） */
+  .k-three-card {
+    display: flex; flex-direction: column; background: #fff; cursor: pointer; flex-shrink: 0;
+  }
+
+  .k-stock-wrap { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+  .k-stock-row { display: flex; align-items: center; }
+  .k-stock-card {
+    display: flex; flex-direction: column; background: #fff; overflow: hidden; flex-shrink: 0;
+  }
+  .k-broker-card {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; background: #fff; overflow: hidden; flex-shrink: 0;
+  }
+  .k-stock-footer {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    font-weight: 900; color: #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  canvas { display: block; }
+
+  /* 彈窗與共用 ButtonDialog 風格按鈕 */
   .modal-mask {
     position: fixed; inset: 0; background: rgba(0,0,0,0.48);
     display: none; align-items: center; justify-content: center; padding: 10px; z-index: 99;
   }
   .modal-mask.show { display: flex; }
   .modal-box {
-    width: 100%; max-width: 440px; max-height: 90vh;
+    width: 100%; max-width: 430px; max-height: 90vh;
     background: #fff; border: 3px solid #000; border-radius: 10px;
-    padding: 0; display: flex; flex-direction: column; overflow: hidden;
+    display: flex; flex-direction: column; overflow: hidden;
   }
   .modal-head-wrap {
-    padding: 8px 9px 6px; border-bottom: 2px solid #000; flex-shrink: 0;
+    padding: 8px 10px 6px; border-bottom: 2px solid #000; flex-shrink: 0;
     display: flex; flex-direction: column; gap: 5px; background: #fff;
   }
   .modal-head { text-align: center; font-size: 14px; font-weight: 900; }
   .modal-scroll {
     flex: 1 1 auto; min-height: 0; overflow-y: auto;
-    padding: 7px 9px; display: flex; flex-direction: column; gap: 5px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
   }
   .modal-foot {
-    padding: 7px 9px 8px; border-top: 2px solid #000; flex-shrink: 0;
-    display: flex; flex-direction: column; gap: 5px; background: #fff;
+    padding: 7px 10px 8px; border-top: 2px solid #000; flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 5px; background: #f8f8f8;
   }
+
   .tab-row-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
-  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .btn-row-1 { display: grid; grid-template-columns: 1fr; gap: 5px; }
+  .btn-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
   .btn-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
   .btn-row-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-  .step-row { display: grid; grid-template-columns: 52px 1fr 52px; gap: 4px; align-items: stretch; }
-  .step-row-4 { display: grid; grid-template-columns: 44px 1fr 48px 44px; gap: 4px; align-items: stretch; }
+  .step-row-3 { display: grid; grid-template-columns: 64px 1fr 64px; gap: 5px; }
+
   .dlg-btn {
     border: 2px solid #000; background: #fff; color: #000; border-radius: 6px;
-    padding: 5.5px 4px; font-size: 12px; font-weight: 800; text-align: center; cursor: pointer;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    padding: 6.5px 4px; font-size: 12px; font-weight: 800; text-align: center; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2;
   }
   .dlg-btn:active { opacity: 0.75; }
   .dlg-btn.active, .dlg-btn.primary { background: #000; color: #fff; }
   .dlg-btn.disabled { opacity: 0.55; cursor: default; }
-  .dlg-pill {
-    border: 1.5px solid #444; background: #f4f4f4; color: #000; border-radius: 6px;
-    padding: 5px 6px; font-size: 11.5px; font-weight: 900;
-    display: flex; align-items: center; justify-content: center; text-align: center;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .dlg-btn.subtle { border-color: #555; font-size: 11.5px; padding: 5.5px 4px; }
+
+  .sec-note {
+    font-size: 11px; font-weight: 700; color: #333; text-align: center; line-height: 1.35;
   }
-  .modal-sub { font-size: 11px; font-weight: 700; color: #333; text-align: center; line-height: 1.35; }
-  .sec-lbl { font-size: 11px; font-weight: 900; color: #222; padding-top: 3px; border-top: 1px dashed #999; display: flex; justify-content: space-between; align-items: center; }
+  .sim-bar-lbl {
+    font-size: 10.5px; font-weight: 900; color: #444; display: flex; justify-content: space-between;
+  }
   .json-box {
-    width: 100%; min-height: 180px; max-height: 44vh;
+    width: 100%; min-height: 200px; max-height: 46vh;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
     border: 2px solid #000; border-radius: 6px; padding: 6px; resize: vertical;
     user-select: text; -webkit-user-select: text;
@@ -387,76 +232,83 @@
   .toast.show { opacity: 1; }
 </style>
 </head>
-<body class="kindle-frame pc-dock-on">
+<body>
 <div id="workspace">
+  <!-- 左側：Kindle Voyage 1072×1448 1:1 畫面模擬 -->
   <div id="shell">
-    <div id="app">
-      <div class="top-bar" id="top-bar"></div>
-      <div id="view-root" style="flex:1; display:flex; flex-direction:column; min-height:0;"></div>
+    <div id="kindle-stage" class="eink-on">
+      <div class="k-root" id="k-root"></div>
     </div>
   </div>
-  <!-- 電腦寬螢幕專用：即時側邊調校欄（不擋住畫面，隨時可按一鍵隱藏截圖） -->
+  <!-- 右側：與 Kindle app.lua v1.11.4 1:1 相同的雙層設定介面 -->
   <aside id="pc-dock"></aside>
 </div>
 
-<!-- 簡易 / 進階雙層設定彈窗（頂部固定 / 中間捲動 / 底部「完成並套用」永不超出） -->
-<div class="modal-mask" id="settings-mask" onclick="closeSettings(true)">
+<!-- 窄螢幕 / 隱藏側欄時彈出的同一組雙層設定面板 -->
+<div class="modal-mask" id="settings-mask" onclick="closeSettingsModal(true)">
   <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-head-wrap">
-      <div class="modal-head" id="dlg-title">快速控制面板</div>
-      <div id="dlg-tabs" class="tab-row-6" style="display:none;">
-        <button class="dlg-btn" id="tab-1" onclick="switchTab(1)">頂列</button>
-        <button class="dlg-btn" id="tab-2" onclick="switchTab(2)">時鐘</button>
-        <button class="dlg-btn" id="tab-3" onclick="switchTab(3)">日曆</button>
-        <button class="dlg-btn" id="tab-4" onclick="switchTab(4)">看盤</button>
-        <button class="dlg-btn" id="tab-5" onclick="switchTab(5)">排程</button>
-        <button class="dlg-btn" id="tab-6" onclick="switchTab(6)">系統</button>
+    <div class="modal-head-wrap" id="modal-set-head"></div>
+    <div class="modal-scroll" id="modal-set-body"></div>
+    <div class="modal-foot">
+      <div class="btn-row-2">
+        <button class="dlg-btn primary" onclick="openExportConfig()">匯出 config.json</button>
+        <button class="dlg-btn" onclick="openImportConfig()">匯入 config.json</button>
+      </div>
+      <div class="btn-row-2">
+        <button class="dlg-btn subtle" onclick="toggleSimDock()">顯示/隱藏右側欄</button>
+        <button class="dlg-btn subtle" onclick="closeSettingsModal(true)">關閉彈窗</button>
       </div>
     </div>
-    <div class="modal-scroll" id="dlg-body"></div>
-    <div class="modal-foot">
-      <button class="dlg-btn primary" onclick="closeSettings(true)">完成並套用</button>
-      <div class="modal-sub" id="sync-detail">尚未同步</div>
-    </div>
   </div>
 </div>
 
-<!-- config.json 匯出 / 匯入與除錯 Log 面板 -->
-<div class="modal-mask" id="io-mask" onclick="closeIoModal()">
+<!-- 子對話框 1：11 格自訂股票代號（對應 app.lua showSlotListDialog） -->
+<div class="modal-mask" id="slot-mask" onclick="closeSlotPicker()">
   <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-head-wrap">
-      <div class="modal-head" id="io-title">config.json 設定快照</div>
-    </div>
-    <div class="modal-scroll">
-      <textarea class="json-box" id="io-text" spellcheck="false"></textarea>
-      <div id="io-actions" class="btn-row"></div>
-    </div>
+    <div class="modal-head-wrap"><div class="modal-head">自訂股票代號 (●=目前格數使用中)</div></div>
+    <div class="modal-scroll" id="slot-body"></div>
     <div class="modal-foot">
-      <button class="dlg-btn primary" onclick="closeIoModal()">關閉</button>
-      <div class="modal-sub" id="io-sub">調好後複製或下載 config.json 上傳 GitHub，Kindle 即可一鍵套用。</div>
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="closeSlotPicker()">返回設定</button>
+        <button class="dlg-btn primary" onclick="closeSlotPicker(true)">完成並套用</button>
+      </div>
     </div>
   </div>
 </div>
 
-<!-- 22 縣市快選面板 -->
+<!-- 子對話框 2：走勢圖細項設定（對應 app.lua showChartOptionsDialog） -->
+<div class="modal-mask" id="chart-mask" onclick="closeChartOptions()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="modal-head-wrap"><div class="modal-head">走勢圖細項設定</div></div>
+    <div class="modal-scroll" id="chart-body"></div>
+    <div class="modal-foot">
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="closeChartOptions()">返回設定</button>
+        <button class="dlg-btn primary" onclick="closeChartOptions(true)">完成並套用</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 子對話框 3：22 縣市與行政區選擇（對應 app.lua showCityPicker / showDistrictPicker） -->
 <div class="modal-mask" id="loc-mask" onclick="closeLocPicker()">
   <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-head-wrap">
-      <div class="modal-head" id="loc-title">選擇天氣縣市</div>
-    </div>
+    <div class="modal-head-wrap"><div class="modal-head" id="loc-title">選擇天氣縣市</div></div>
     <div class="modal-scroll" id="loc-body"></div>
   </div>
 </div>
 
-<!-- 11 格自訂股票代號面板 -->
-<div class="modal-mask" id="slot-mask" onclick="closeSlotPicker()">
+<!-- 子對話框 4：config.json 匯出 / 匯入與輕量除錯 Log -->
+<div class="modal-mask" id="io-mask" onclick="closeIoModal()">
   <div class="modal-box" onclick="event.stopPropagation()">
-    <div class="modal-head-wrap">
-      <div class="modal-head" id="slot-title">自訂股票代號（● = 目前格數使用中）</div>
+    <div class="modal-head-wrap"><div class="modal-head" id="io-title">config.json 設定快照</div></div>
+    <div class="modal-scroll">
+      <textarea class="json-box" id="io-text" spellcheck="false"></textarea>
+      <div id="io-actions" class="btn-row-2"></div>
     </div>
-    <div class="modal-scroll" id="slot-body"></div>
     <div class="modal-foot">
-      <button class="dlg-btn primary" onclick="closeSlotPicker()">完成</button>
+      <button class="dlg-btn primary" onclick="closeIoModal()">關閉</button>
+      <div class="sec-note" id="io-sub">調好後複製或下載 config.json 上傳 GitHub 根目錄，Kindle 就會套用完全一致的設定。</div>
     </div>
   </div>
 </div>
@@ -465,7 +317,7 @@
 
 <script>
 /* ================= 輕量 Log 機制（異常錯誤必寫入、一般追蹤附開關與 40KB 上限） ================= */
-const WEB_LOG_KEY = "twstock_web_log_v2";
+const WEB_LOG_KEY = "twstock_web_log_v3";
 const WEB_LOG_MAX = 40000;
 function appendWebLog(level, msg) {
   const isErr = (level === "ERROR");
@@ -490,7 +342,35 @@ function showToast(msg) {
   showToast._tm = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
-/* ================= 來源 URL 與預設設定（對齊 config.json v1.11.2） ================= */
+/* ================= Kindle Voyage 實體像素常數（1072×1448 @ 300 DPI） ================= */
+const K_SW = 1072;
+const K_SH = 1448;
+const K_SCALE = 300 / 160; // KOReader Screen:scaleBySize(x) on Kindle Voyage = 1.875
+function scaleBySize(sz) { return Math.round(sz * K_SCALE); }
+function getFacePx(sz, p) {
+  const scale = (Number(p.text_scale) || 100) / 100;
+  const eff = Math.max(8, Math.floor((sz || 19) * scale + 0.5));
+  return Math.round(eff * K_SCALE);
+}
+function getFaceRawPx(sz) {
+  const eff = Math.max(8, Math.min(260, Math.floor(sz || 19)));
+  return Math.round(eff * K_SCALE);
+}
+function grayHex(v) {
+  const n = Math.max(0, Math.min(255, Math.floor(Number(v) || 0)));
+  return "#" + n.toString(16).padStart(2, "0").repeat(3);
+}
+function formatHexByte(v) {
+  return "0x" + Math.max(0, Math.min(255, Math.floor(Number(v) || 0))).toString(16).toUpperCase().padStart(2, "0");
+}
+function getFontCss(face) {
+  if (face === "ffont") return '"Noto Serif TC", "Songti TC", "PMingLiU", Georgia, serif';
+  if (face === "tfont") return '"Arial Black", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+  if (face === "infofont") return '"SF Pro Text", "Roboto", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+  return '-apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+}
+
+/* ================= 來源 URL 與 app.lua v1.11.4 100% 同步設定鍵 ================= */
 const IS_FILE_PROTO = (location.protocol === "file:");
 const APP_LUA_URLS = IS_FILE_PROTO
   ? ["https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/app.lua"]
@@ -500,11 +380,7 @@ const CONFIG_JSON_URLS = IS_FILE_PROTO
   : ["./config.json", "https://raw.githubusercontent.com/tungpohung-alt/kindle-twstock/main/config.json"];
 
 let CFG = {
-  version: "v1.11.2",
-  openMins: 9 * 60,
-  closeMins: 13 * 60 + 30,
-  weekdaysOnly: true,
-  idleLimitSec: 120,
+  version: "v1.11.4",
   lat: 22.6273,
   lon: 120.3125,
   fixedCode: "^TWII",
@@ -517,16 +393,16 @@ const DEFAULT_SLOTS = [
 ];
 
 const STOCK_LAYOUT_GRID = {
-  dual:   { cols: 1, rows: 2, total: 2, label: "2格" },
-  quad:   { cols: 2, rows: 2, total: 4, label: "4格" },
-  grid6:  { cols: 2, rows: 3, total: 6, label: "6格" },
-  grid8:  { cols: 2, rows: 4, total: 8, label: "8格" },
-  grid12: { cols: 3, rows: 4, total: 12, label: "12格" },
+  dual:   { cols: 1, rows: 2, total: 2 },
+  quad:   { cols: 2, rows: 2, total: 4 },
+  grid6:  { cols: 2, rows: 3, total: 6 },
+  grid8:  { cols: 2, rows: 4, total: 8 },
+  grid12: { cols: 3, rows: 4, total: 12 },
 };
 
+// 與 app.lua v1.11.4 DEFAULT_PREFS 77 項鍵值完全 1:1 對應
 const DEFAULT_PREFS = {
-  // 日曆版面與類小米大數字時鐘
-  cal_layout: "months_6",
+  cal_layout: "year_12",
   cal_range_mode: "relative",
   cal_start_offset: -2,
   cal_fixed_start_month: 1,
@@ -545,7 +421,6 @@ const DEFAULT_PREFS = {
   top_bar_overlay: true,
   top_show_battery: true,
   settings_auto_close_sec: 0,
-  // 日曆視覺（與 app.lua v1.11.0 全部欄位對齊）
   style_mode: "high_contrast",
   cal_font_size: 19,
   three_focus_size: 23,
@@ -558,7 +433,6 @@ const DEFAULT_PREFS = {
   show_wd_header: true,
   year_wd_header: false,
   wd_style: "zh",
-  // 頂部狀態列與天氣
   top_show_date: true,
   top_show_wday: true,
   top_show_time: true,
@@ -575,7 +449,6 @@ const DEFAULT_PREFS = {
   wx_show_sky: true,
   wx_show_humidity: false,
   wx_show_rain: true,
-  // 看盤與走勢圖（支援 2/4/6/8/12 格＋線圖開關）
   stock_layout: "dual",
   stock_show_chart: "auto",
   custom_slots: [...DEFAULT_SLOTS],
@@ -590,7 +463,6 @@ const DEFAULT_PREFS = {
   chart_show_hl: true,
   chart_hl_mode: "smart",
   chart_show_vol: true,
-  // 排程與系統
   sched_days: "weekdays",
   sched_start: "09:00",
   sched_end: "13:30",
@@ -607,29 +479,85 @@ const DEFAULT_PREFS = {
   page_keys: true,
   nav_return_sec: 60,
   cloud_config_auto: true,
-  // 模擬器專用視覺輔助（匯出 config.json 時自動排除）
-  eink_sim: true,
-  sim_kindle_frame: true,
-  sim_partial_hint: true,
-  sim_pc_dock: true,
+};
+
+// 與 app.lua OPTS 與 LABELS 100% 相同
+const OPTS = {
+  cal_layout: ["year_12", "months_9", "months_6", "months_3"],
+  cal_range_mode: ["relative", "fixed"],
+  clock_style: ["horizontal", "stacked"],
+  clock_pos: ["top", "middle", "bottom"],
+  clock_date_pos: ["bl", "br", "tl", "tr", "tc", "bc", "off"],
+  clock_wx_pos: ["br", "bl", "tr", "tl", "bc", "tc", "off"],
+  clock_sub_size: [14, 16, 18, 20, 22, 24],
+  settings_auto_close_sec: [0, 60, 180, 300],
+  style_mode: ["high_contrast", "pure_black", "classic"],
+  cal_font_size: [17, 18, 19, 20, 21, 22],
+  top_font_size: [15, 17, 19, 21, 23, 25],
+  top_align: ["true_center", "fill_center"],
+  three_focus_size: [20, 22, 23, 24, 26],
+  three_other_size: [18, 19, 20, 22, 24],
+  wknd_fg_hex: [0x00, 0x33, 0x55],
+  wknd_bg_hex: [0xFF, 0xDD, 0xCC, 0xBB, 0xAA, 0x99],
+  font_face: ["cfont", "ffont", "tfont", "infofont"],
+  wx_temp_mode: ["now", "range", "both", "off"],
+  stock_layout: ["dual", "quad", "grid6", "grid8", "grid12"],
+  stock_show_chart: ["auto", "on", "off"],
+  chart_hl_mode: ["smart", "top", "bottom"],
+  stock_refresh_sec: [10, 15, 20, 30, 60, 180, 300],
+  sched_days: ["weekdays", "weekdays_all", "daily", "off"],
+  sched_mode: ["stock", "year_cal", "month_cal", "rotate"],
+  other_mode: ["year_cal", "month_cal", "stock", "rotate"],
+  rotate_set: ["all", "cal_only", "stock_year", "stock_month"],
+  rotate_min: [1, 3, 5, 10, 15, 30, 60],
+  idle_return_sec: [0, 30, 60, 120, 300, 600],
+  weather_refresh_min: [15, 30, 60, 120],
+  full_refresh_every: [0, 30, 10, 5, 3, 1],
+  fl_auto_off_sec: [0, 15, 30, 60],
+  fl_touch_level: [4, 8, 10, 14, 18],
+  text_scale: [90, 100, 110, 120],
+  nav_return_sec: [30, 60, 120, 300],
+  wd_style: ["zh", "en"],
+};
+
+const LABELS = {
+  layout:  { year_12: "整年12月", months_9: "9月+時鐘", months_6: "半年+時鐘", months_3: "3月+大鐘" },
+  clk_sty: { horizontal: "左右橫排", stacked: "上下直排" },
+  clk_pos: { top: "上方", middle: "中間", bottom: "下方" },
+  corner:  { tl: "左上", tr: "右上", tc: "上中", bl: "左下", br: "右下", bc: "下中", off: "關" },
+  style:   { high_contrast: "粗黑+底色", pure_black: "純黑框", classic: "灰字" },
+  wd:      { zh: "日一二", en: "SMTWTFS" },
+  font:    { cfont: "預設", ffont: "襯線", tfont: "粗標題", infofont: "資訊" },
+  wknd_bg: { 0xFF: "無", 0xDD: "淺", 0xCC: "中淺", 0xBB: "中", 0xAA: "中深", 0x99: "深" },
+  wknd_fg: { 0x00: "純黑", 0x33: "深灰", 0x55: "灰" },
+  wx_temp: { now: "目前氣溫", range: "高低區間", both: "目前+區間", off: "關" },
+  s_grid:  { dual: "2格", quad: "4格", grid6: "6格", grid8: "8格", grid12: "12格" },
+  s_chart: { auto: "自動(2/4開)", on: "全部開線圖", off: "純券商報價" },
+  full_rf: { 1: "每次全刷", 3: "每3次", 5: "每5次", 10: "每10次", 30: "每30次", 0: "僅切頁全刷" },
+  s_days:  { weekdays: "一~五(避假)", weekdays_all: "一~五(含假)", daily: "每天", off: "關閉時段" },
+  s_mode:  { stock: "看盤", year_cal: "日曆", month_cal: "月曆", rotate: "自動輪替" },
+  rot_set: { all: "看盤/年/月", cal_only: "年曆/月曆", stock_year: "看盤/年曆", stock_month: "看盤/月曆" },
+  t_align: { true_center: "畫面正中", fill_center: "可用區置中" },
+  hl_mode: { smart: "智慧避讓", top: "偏上方", bottom: "偏下方" },
+  s_sec:   { 10: "10秒", 15: "15秒", 20: "20秒", 30: "30秒", 60: "1分", 180: "3分", 300: "5分" },
 };
 
 let TW_LOCATIONS = [
-  { city: "台北市", dists: [["中正區",25.0324,121.5180],["大安區",25.0267,121.5435],["信義區",25.0306,121.5718],["中山區",25.0685,121.5335],["內湖區",25.0830,121.5900],["士林區",25.0928,121.5246]] },
-  { city: "新北市", dists: [["板橋區",25.0119,121.4638],["三重區",25.0615,121.4881],["中和區",24.9994,121.4988],["新莊區",25.0359,121.4328],["新店區",24.9675,121.5416],["淡水區",25.1695,121.4408]] },
-  { city: "基隆市", dists: [["仁愛區",25.1283,121.7419],["中正區",25.1469,121.7662],["信義區",25.1301,121.7652]] },
-  { city: "桃園市", dists: [["桃園區",24.9936,121.3010],["中壢區",24.9537,121.2257],["龜山區",24.9927,121.3378],["蘆竹區",25.0454,121.2929]] },
+  { city: "台北市", dists: [["中正區",25.0324,121.5180],["大同區",25.0634,121.5130],["中山區",25.0685,121.5335],["松山區",25.0599,121.5575],["大安區",25.0267,121.5435],["萬華區",25.0294,121.4970],["信義區",25.0306,121.5718],["士林區",25.0928,121.5246],["北投區",25.1319,121.5015],["內湖區",25.0830,121.5900],["南港區",25.0546,121.6070],["文山區",24.9896,121.5702]] },
+  { city: "新北市", dists: [["板橋區",25.0119,121.4638],["三重區",25.0615,121.4881],["中和區",24.9994,121.4988],["永和區",25.0079,121.5159],["新莊區",25.0359,121.4328],["新店區",24.9675,121.5416],["土城區",24.9722,121.4434],["蘆洲區",25.0849,121.4644],["汐止區",25.0671,121.6584],["樹林區",24.9907,121.4205],["淡水區",25.1695,121.4408],["林口區",25.0775,121.3916]] },
+  { city: "基隆市", dists: [["仁愛區",25.1283,121.7419],["中正區",25.1469,121.7662],["信義區",25.1301,121.7652],["中山區",25.1460,121.7279],["安樂區",25.1340,121.7160],["七堵區",25.0959,121.7131]] },
+  { city: "桃園市", dists: [["桃園區",24.9936,121.3010],["中壢區",24.9537,121.2257],["平鎮區",24.9457,121.2184],["八德區",24.9288,121.2846],["楊梅區",24.9078,121.1458],["蘆竹區",25.0454,121.2929],["龜山區",24.9927,121.3378],["龍潭區",24.8639,121.2116],["大溪區",24.8807,121.2869]] },
   { city: "新竹市", dists: [["東區",24.8039,120.9912],["北區",24.8153,120.9554],["香山區",24.7695,120.9277]] },
-  { city: "新竹縣", dists: [["竹北市",24.8397,121.0040],["竹東鎮",24.7364,121.0919],["湖口鄉",24.9036,121.0436]] },
+  { city: "新竹縣", dists: [["竹北市",24.8397,121.0040],["竹東鎮",24.7364,121.0919],["湖口鄉",24.9036,121.0436],["新豐鄉",24.8994,120.9850],["關西鎮",24.7927,121.1774],["新埔鎮",24.8282,121.0728]] },
   { city: "苗栗縣", dists: [["苗栗市",24.5602,120.8214],["頭份市",24.6879,120.9125],["竹南鎮",24.6857,120.8780]] },
-  { city: "台中市", dists: [["西屯區",24.1790,120.6410],["北屯區",24.1823,120.7132],["南屯區",24.1383,120.6401],["西區",24.1417,120.6637],["北區",24.1604,120.6806],["太平區",24.1264,120.7185]] },
+  { city: "台中市", dists: [["中區",24.1434,120.6797],["東區",24.1367,120.7034],["南區",24.1197,120.6634],["西區",24.1417,120.6637],["北區",24.1604,120.6806],["北屯區",24.1823,120.7132],["西屯區",24.1790,120.6410],["南屯區",24.1383,120.6401],["太平區",24.1264,120.7185],["大里區",24.0994,120.6775],["豐原區",24.2520,120.7229],["沙鹿區",24.2332,120.5660]] },
   { city: "彰化縣", dists: [["彰化市",24.0809,120.5420],["員林市",23.9591,120.5746],["鹿港鎮",24.0569,120.4354]] },
   { city: "南投縣", dists: [["南投市",23.9157,120.6845],["埔里鎮",23.9663,120.9694],["草屯鎮",23.9776,120.6844]] },
   { city: "雲林縣", dists: [["斗六市",23.7094,120.5433],["虎尾鎮",23.7082,120.4313],["北港鎮",23.5754,120.3025]] },
   { city: "嘉義市", dists: [["東區",23.4801,120.4648],["西區",23.4801,120.4339]] },
   { city: "嘉義縣", dists: [["太保市",23.4590,120.3328],["朴子市",23.4650,120.2470],["民雄鄉",23.5515,120.4285]] },
-  { city: "台南市", dists: [["東區",22.9804,120.2241],["中西區",22.9917,120.1972],["永康區",23.0260,120.2570],["安平區",22.9964,120.1645],["北區",23.0108,120.2059],["安南區",23.0472,120.1847]] },
-  { city: "高雄市", dists: [["苓雅區",22.6273,120.3125],["前鎮區",22.5880,120.3177],["三民區",22.6468,120.3121],["左營區",22.6881,120.2930],["鼓山區",22.6524,120.2810],["鳳山區",22.6273,120.3581],["小港區",22.5653,120.3541],["新興區",22.6311,120.3065]] },
+  { city: "台南市", dists: [["中西區",22.9917,120.1972],["東區",22.9804,120.2241],["南區",22.9616,120.1886],["北區",23.0108,120.2059],["安平區",22.9964,120.1645],["安南區",23.0472,120.1847],["永康區",23.0260,120.2570],["善化區",23.1322,120.2966],["新營區",23.3102,120.3167]] },
+  { city: "高雄市", dists: [["苓雅區",22.6273,120.3125],["前鎮區",22.5880,120.3177],["三民區",22.6468,120.3121],["左營區",22.6881,120.2930],["鼓山區",22.6524,120.2810],["楠梓區",22.7285,120.3284],["鳳山區",22.6273,120.3581],["小港區",22.5653,120.3541],["新興區",22.6311,120.3065],["前金區",22.6267,120.2947],["鹽埕區",22.6247,120.2830],["仁武區",22.7016,120.3477],["岡山區",22.7960,120.2957],["橋頭區",22.7575,120.3057],["旗山區",22.8884,120.4816]] },
   { city: "屏東縣", dists: [["屏東市",22.6714,120.4879],["潮州鎮",22.5504,120.5428],["東港鎮",22.4650,120.4494],["恆春鎮",22.0040,120.7439]] },
   { city: "宜蘭縣", dists: [["宜蘭市",24.7570,121.7530],["羅東鎮",24.6770,121.7669],["礁溪鄉",24.8234,121.7668]] },
   { city: "花蓮縣", dists: [["花蓮市",23.9872,121.6015],["吉安鄉",23.9722,121.5641],["新城鄉",24.0285,121.6048]] },
@@ -638,6 +566,12 @@ let TW_LOCATIONS = [
   { city: "金門縣", dists: [["金城鎮",24.4325,118.3186],["金湖鎮",24.4395,118.4148]] },
   { city: "連江縣", dists: [["南竿鄉",26.1573,119.9365],["北竿鄉",26.2244,119.9977]] },
 ];
+
+// 模擬器外觀偏好（不寫入 config.json）
+const SIM_UI_KEY = "twstock_sim_ui_v4";
+let SIM_UI = { eink: true, dockHidden: false };
+try { SIM_UI = Object.assign(SIM_UI, JSON.parse(localStorage.getItem(SIM_UI_KEY) || "{}")); } catch (e) {}
+function saveSimUi() { try { localStorage.setItem(SIM_UI_KEY, JSON.stringify(SIM_UI)); } catch (e) {} }
 
 let LUA_PREFS = JSON.parse(JSON.stringify(DEFAULT_PREFS));
 let CLOUD_CONFIG_PREFS = {};
@@ -660,26 +594,38 @@ function padSlots(arr) {
 }
 function getPrefs() {
   const rawSlots = LOCAL_OVERRIDES.custom_slots || CLOUD_CONFIG_PREFS.custom_slots || LUA_PREFS.custom_slots || DEFAULT_SLOTS;
-  return Object.assign({}, LUA_PREFS, CLOUD_CONFIG_PREFS, LOCAL_OVERRIDES, {
-    custom_slots: padSlots(rawSlots)
-  });
+  const merged = Object.assign({}, LUA_PREFS, CLOUD_CONFIG_PREFS, LOCAL_OVERRIDES, { custom_slots: padSlots(rawSlots) });
+  if (merged.clock_style === "auto") merged.clock_style = "horizontal";
+  return merged;
 }
 function setOverride(key, val) {
   LOCAL_OVERRIDES[key] = val;
   appendWebLog("TRACE", `set ${key}=${JSON.stringify(val)}`);
   try { localStorage.setItem(OVERRIDE_KEY, JSON.stringify(LOCAL_OVERRIDES)); } catch (e) {}
 }
-
 function buildExportConfigObject() {
   const p = getPrefs();
-  const out = {};
-  Object.keys(DEFAULT_PREFS).forEach(k => {
-    if (k.startsWith("sim_") || k === "eink_sim") return;
-    out[k] = p[k];
-  });
-  out._schema = "kindle-twstock-config-v1";
-  out._exported_at = new Date().toISOString();
+  const out = { _schema: "kindle-twstock-config-v1" };
+  Object.keys(DEFAULT_PREFS).forEach(k => { out[k] = p[k]; });
   return out;
+}
+
+/* ================= 畫布縮放管理（1072×1448 等比縮放貼合左側外框） ================= */
+let currentStageScale = 0.5;
+function updateStageScale() {
+  const shell = document.getElementById("shell");
+  const stage = document.getElementById("kindle-stage");
+  if (!shell || !stage) return;
+  const rect = shell.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  // 扣除 border 寬度以貼合內框
+  const innerW = shell.clientWidth;
+  const innerH = shell.clientHeight;
+  const s = Math.min(innerW / K_SW, innerH / K_SH);
+  currentStageScale = s > 0 ? s : 0.5;
+  stage.style.transform = `scale(${currentStageScale})`;
+  const badge = document.getElementById("scale-badge");
+  if (badge) badge.textContent = `1072×1448 (${Math.round(currentStageScale * 100)}%)`;
 }
 
 /* ================= 台灣國定假日（內建 2026-2027 + 自動線上抓未來年） ================= */
@@ -767,14 +713,13 @@ function buildMonthHolidaySummary(y, m, dim) {
     const name = tbl.holidays[key];
     if (name && name !== lastLabel) { items.push(`${d}${name}`); lastLabel = name; }
   }
-  return items.length ? ` [${items.join(" ")}]` : "";
+  return items.length ? `  [${items.join(" ")}]` : "";
 }
 
 /* ================= 同步 app.lua 與 config.json ================= */
 let lastLuaText = "";
-let syncStatus = "預設";
-let cloudConfigStatus = "未設定";
-let lastSyncTime = "";
+let syncStatus = "本機預設";
+let cloudConfigStatus = "未載入";
 
 function parseTwLocationsFromLua(lua) {
   const m = lua.match(/local\s+TW_LOCATIONS\s*=\s*\{([\s\S]*?)\n\}\s*\n/);
@@ -795,15 +740,14 @@ function parseTwLocationsFromLua(lua) {
 function normalizeImportedConfig(obj) {
   const clean = {};
   Object.keys(DEFAULT_PREFS).forEach(k => {
-    if (obj[k] !== undefined && !k.startsWith("sim_")) clean[k] = obj[k];
+    if (obj[k] !== undefined) clean[k] = obj[k];
   });
-  // 相容舊版 cal_roll_mode / clock_scale 欄位
   if (obj.cal_start_offset === undefined && obj.cal_roll_mode) {
     clean.cal_range_mode = "relative";
     clean.cal_start_offset = obj.cal_roll_mode === "prev2" ? -2 : (obj.cal_roll_mode === "prev1" ? -1 : 0);
   }
   if (obj.clock_fill_pct === undefined && typeof obj.clock_scale === "number") {
-    clean.clock_fill_pct = obj.clock_scale === 0 ? 100 : Math.max(50, Math.min(100, obj.clock_scale));
+    clean.clock_fill_pct = obj.clock_scale === 0 ? 100 : Math.max(40, Math.min(110, obj.clock_scale));
   }
   if (clean.clock_style === "auto") clean.clock_style = "horizontal";
   return clean;
@@ -818,7 +762,7 @@ async function syncCloudConfigJson(clearLocal = false) {
         const obj = await r.json();
         if (obj && typeof obj === "object") {
           CLOUD_CONFIG_PREFS = normalizeImportedConfig(obj);
-          cloudConfigStatus = "已載入";
+          cloudConfigStatus = "已同步";
           if (clearLocal) {
             LOCAL_OVERRIDES = {};
             try { localStorage.removeItem(OVERRIDE_KEY); } catch (e) {}
@@ -845,87 +789,53 @@ async function syncFromAppLua(forceRender = false) {
       }
     } catch (e) {}
   }
-  if (!lua) {
-    syncStatus = navigator.onLine ? "本機預設" : "離線";
-    renderTopBar();
-    return;
-  }
-  syncStatus = "已同步";
-  lastSyncTime = formatTime12(new Date());
-  if (lua === lastLuaText) { renderTopBar(); return; }
-  lastLuaText = lua;
+  if (lua && lua !== lastLuaText) {
+    lastLuaText = lua;
+    syncStatus = "已同步";
+    const verM = lua.match(/APP_VERSION\s*=\s*"([^"]+)"/);
+    if (verM) CFG.version = verM[1];
+    const fixedM = lua.match(/FIXED_TWII\s*=\s*\{\s*code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/);
+    if (fixedM) { CFG.fixedCode = fixedM[1]; CFG.fixedName = fixedM[2]; }
+    const locs = parseTwLocationsFromLua(lua);
+    if (locs) TW_LOCATIONS = locs;
 
-  const verM = lua.match(/APP_VERSION\s*=\s*"([^"]+)"/);
-  if (verM) CFG.version = verM[1];
-  const fixedM = lua.match(/FIXED_TWII\s*=\s*\{\s*code\s*=\s*"([^"]+)"\s*,\s*name\s*=\s*"([^"]+)"/);
-  if (fixedM) { CFG.fixedCode = fixedM[1]; CFG.fixedName = fixedM[2]; }
-  const locs = parseTwLocationsFromLua(lua);
-  if (locs) TW_LOCATIONS = locs;
+    const defBlock = lua.match(/local\s+DEFAULT_PREFS\s*=\s*\{([\s\S]*?)\n\}/);
+    if (defBlock) {
+      const b = defBlock[1];
+      const strVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*"([^"]+)"')); return mm ? mm[1] : null; };
+      const numVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(0x[0-9A-Fa-f]+|-?\\d+)')); return mm ? Number(mm[1]) : null; };
+      const fltVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*([0-9.-]+)')); return mm ? parseFloat(mm[1]) : null; };
+      const boolVal = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(true|false)')); return mm ? (mm[1] === "true") : null; };
 
-  const defBlock = lua.match(/local\s+DEFAULT_PREFS\s*=\s*\{([\s\S]*?)\n\}/);
-  if (defBlock) {
-    const b = defBlock[1];
-    const strVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*"([^"]+)"')); return mm ? mm[1] : null; };
-    const numVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(0x[0-9A-Fa-f]+|-?\\d+)')); return mm ? Number(mm[1]) : null; };
-    const fltVal  = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*([0-9.-]+)')); return mm ? parseFloat(mm[1]) : null; };
-    const boolVal = (k) => { const mm = b.match(new RegExp(k + '\\s*=\\s*(true|false)')); return mm ? (mm[1] === "true") : null; };
-
-    ["cal_bold","top_show_date","top_show_wday","top_show_time","top_show_left","top_show_exit","top_show_loc",
-     "wx_show_sky","wx_show_humidity","wx_show_rain","stock_show_updated","stock_show_hint","chart_full_day","chart_sym_y",
-     "chart_show_yaxis","chart_show_xaxis","chart_show_grid","chart_show_hl","chart_show_vol","show_wd_header","year_wd_header",
-     "top_bar_overlay","clock_tight","clock_24h","clock_divider","top_show_battery","page_keys","cloud_config_auto","touch_log"
-    ].forEach(k => { const bv = boolVal(k); if (bv !== null) LUA_PREFS[k] = bv; });
-    ["style_mode","font_face","top_align","wx_city","wx_dist","wx_temp_mode","stock_layout","stock_show_chart","chart_hl_mode",
-     "sched_days","sched_start","sched_end","sched_mode","other_mode","rotate_set","wd_style",
-     "cal_range_mode","clock_style","clock_pos","clock_date_pos","clock_wx_pos"
-    ].forEach(k => {
-      const sv = strVal(k);
-      if (sv !== null) LUA_PREFS[k] = (k === "clock_style" && sv === "auto") ? "horizontal" : sv;
-    });
-    ["cal_font_size","three_focus_size","three_other_size","text_scale","wknd_fg_hex","wknd_bg_hex","top_font_size",
-     "stock_refresh_sec","rotate_min","idle_return_sec","weather_refresh_min","nav_return_sec","full_refresh_every",
-     "fl_auto_off_sec","fl_touch_level","cal_start_offset","cal_fixed_start_month","clock_height_pct","clock_fill_pct",
-     "clock_y_offset","clock_colon_y","clock_sub_size","settings_auto_close_sec"
-    ].forEach(k => { const nv = numVal(k); if (nv !== null) LUA_PREFS[k] = nv; });
-    const latV = fltVal("wx_lat"); if (latV !== null) LUA_PREFS.wx_lat = latV;
-    const lonV = fltVal("wx_lon"); if (lonV !== null) LUA_PREFS.wx_lon = lonV;
-    const slotsM = b.match(/custom_slots\s*=\s*\{([^}]+)\}/);
-    if (slotsM) {
-      const arr = [...slotsM[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
-      if (arr.length > 0) LUA_PREFS.custom_slots = arr;
+      Object.keys(DEFAULT_PREFS).forEach(k => {
+        const dv = DEFAULT_PREFS[k];
+        if (typeof dv === "boolean") { const v = boolVal(k); if (v !== null) LUA_PREFS[k] = v; }
+        else if (typeof dv === "string") {
+          const v = strVal(k);
+          if (v !== null) LUA_PREFS[k] = (k === "clock_style" && v === "auto") ? "horizontal" : v;
+        } else if (typeof dv === "number") {
+          const v = (k === "wx_lat" || k === "wx_lon") ? fltVal(k) : numVal(k);
+          if (v !== null && Number.isFinite(v)) LUA_PREFS[k] = v;
+        }
+      });
+      const slotsM = b.match(/custom_slots\s*=\s*\{([^}]+)\}/);
+      if (slotsM) {
+        const arr = [...slotsM[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
+        if (arr.length > 0) LUA_PREFS.custom_slots = arr;
+      }
     }
+  } else if (!lua) {
+    syncStatus = navigator.onLine ? "本機預設" : "離線";
   }
+
   await syncCloudConfigJson(false);
   weatherCache.fetchedAt = 0;
   await getWeatherText(false);
-  applyVisualPrefs();
   if (forceRender) render();
-  else { renderTopBar(); renderPcDock(); }
+  else renderSettingsPanels();
 }
 
-/* ================= 視覺套用、時間與天氣 ================= */
-function applyVisualPrefs() {
-  const p = getPrefs();
-  const root = document.documentElement;
-  const bgHex = "#" + Math.max(0, Math.min(255, p.wknd_bg_hex)).toString(16).padStart(2, "0").repeat(3);
-  const fgHex = "#" + Math.max(0, Math.min(255, p.wknd_fg_hex)).toString(16).padStart(2, "0").repeat(3);
-  root.style.setProperty("--wknd-bg", bgHex);
-  root.style.setProperty("--wknd-fg", fgHex);
-  root.style.setProperty("--cal-weight", p.cal_bold ? "900" : "600");
-  root.style.setProperty("--text-scale", String((p.text_scale || 100) / 100));
-  root.style.setProperty("--top-scale", String((p.top_font_size || 19) / 19));
-
-  document.body.classList.toggle("kindle-frame", p.sim_kindle_frame !== false);
-  document.body.classList.toggle("full-bleed", p.sim_kindle_frame === false);
-  document.body.classList.toggle("pc-dock-on", p.sim_pc_dock !== false);
-
-  const appEl = document.getElementById("app");
-  appEl.classList.remove("style-pure", "style-classic");
-  if (p.style_mode === "pure_black") appEl.classList.add("style-pure");
-  if (p.style_mode === "classic") appEl.classList.add("style-classic");
-  appEl.style.filter = (p.eink_sim !== false) ? "grayscale(100%) contrast(1.08) brightness(0.98)" : "none";
-}
-
+/* ================= 時間、天氣與排程 ================= */
 function formatTime12(d) {
   let h = d.getHours();
   const ampm = h >= 12 ? "PM" : "AM";
@@ -947,7 +857,7 @@ function shortLocationLabel(p) {
   return dist;
 }
 
-let weatherCache = { text: "24°C 晴 濕58% 雨20%", fetchedAt: 0 };
+let weatherCache = { text: "24°C 晴 雨20%", fetchedAt: 0 };
 function weatherCodeToText(code) {
   if (code === 0) return "晴";
   if (code === 1 || code === 2) return "多雲";
@@ -999,7 +909,6 @@ async function getWeatherText(force = false) {
   return weatherCache.text || "離線";
 }
 
-/* ================= 排程與狀態 ================= */
 function parseHHMM(s, fb) {
   const m = String(s || fb).trim().match(/^(\d{1,2}):(\d{2})$/);
   return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : fb;
@@ -1029,46 +938,50 @@ function getScheduledTargetMode() {
   return { mode: inSched ? (p.sched_mode || "stock") : (p.other_mode || "year_cal"), inSched };
 }
 
+/* ================= 檢視狀態與觸控動作（對齊 app.lua） ================= */
 let manualOverride = false;
 let lastSchedState = null;
-let currentView = "year";
+let currentView = "year"; // "year" | "three" | "stock"
 let yearView = null;
 let focusYear = new Date().getFullYear();
 let focusMonth = new Date().getMonth() + 1;
 let idleSeconds = 0;
 let navAwaySeconds = 0;
-let rotateIdx = 0;
-let lastRotateAt = 0;
 let stockTimer = null;
 let minuteTimer = null;
-let settingsAutoCloseTimer = null;
 let lastRenderedDateKey = "";
 
-function isAnyModalOpen() {
+// 雙層設定介面狀態（與 app.lua showSettingsDialog 1:1 對應）
+let settingsMode = "quick"; // "quick" | "advanced"
+let activeTab = 2;          // 1:頂列 2:時鐘 3:日曆 4:看盤 5:排程 6:系統
+
+function isAnySubModalOpen() {
   return document.getElementById("settings-mask").classList.contains("show")
     || document.getElementById("io-mask").classList.contains("show")
     || document.getElementById("loc-mask").classList.contains("show")
-    || document.getElementById("slot-mask").classList.contains("show");
+    || document.getElementById("slot-mask").classList.contains("show")
+    || document.getElementById("chart-mask").classList.contains("show");
+}
+function isDesktopDockVisible() {
+  return !SIM_UI.dockHidden && window.innerWidth > 880;
 }
 function flashScreen() {
-  const el = document.getElementById("app");
+  const el = document.getElementById("kindle-stage");
   el.classList.remove("eink-flash");
   void el.offsetWidth;
   el.classList.add("eink-flash");
 }
 function flashPartialEl(el) {
-  if (!el || getPrefs().sim_partial_hint === false) return;
+  if (!el) return;
   el.classList.remove("eink-partial-flash");
   void el.offsetWidth;
   el.classList.add("eink-partial-flash");
 }
-function handleLeftBtn() {
-  if (currentView === "stock") { manualOverride = true; goYear(); }
-  else { goStock(true); }
-}
-function handleRightBtn() {
-  if (currentView === "three") { manualOverride = true; goYear(); }
-  else openSettings("quick");
+function shiftMonth(y, m, delta) {
+  let nm = m + delta, ny = y;
+  while (nm < 1) { nm += 12; ny--; }
+  while (nm > 12) { nm -= 12; ny++; }
+  return [ny, nm];
 }
 function goStock(isManual = false) {
   if (!navigator.onLine) { showToast("目前離線，維持日曆"); goYear(); return; }
@@ -1083,14 +996,25 @@ function openThreeMonth(y, m) {
   yearView = (y !== new Date().getFullYear()) ? y : null;
   manualOverride = true; idleSeconds = 0; navAwaySeconds = 0; flashScreen(); render();
 }
-function shiftMonth(y, m, delta) {
-  let nm = m + delta, ny = y;
-  while (nm < 1) { nm += 12; ny--; }
-  while (nm > 12) { nm -= 12; ny++; }
-  return [ny, nm];
+function onTapTopCenterOrClock() {
+  settingsMode = "quick";
+  renderSettingsPanels();
+  if (!isDesktopDockVisible()) {
+    document.getElementById("settings-mask").classList.add("show");
+  } else {
+    showToast("已切至右側「快速面板」");
+  }
+}
+function handleTopLeftClick() {
+  if (currentView === "stock") { manualOverride = true; goYear(); }
+  else { goStock(true); }
+}
+function handleTopRightClick() {
+  if (currentView === "three") { manualOverride = true; goYear(); }
+  else { showToast("Kindle 實機將退出看板回書庫"); }
 }
 
-/* ================= 真實報價抓價（多代理並行競速＋本機真實走勢快取） ================= */
+/* ================= 真實報價抓價（記憶最快代理＋逐檔即時渲染＋背景預抓） ================= */
 const QUOTE_CACHE = {};
 const REAL_CACHE_STORAGE_KEY = "twstock_real_quote_cache_v1";
 try {
@@ -1183,6 +1107,7 @@ function parseYahooPayload(data) {
     isLive: true, isPlaceholder: false, updatedStr: formatTime12(new Date())
   };
 }
+
 const PROXY_BUILDERS = [
   u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
   u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
@@ -1213,56 +1138,507 @@ async function fetchQuoteFast(symbol, needSeries = true) {
   const url1 = `https://query1.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${ts}`;
   const url2 = `https://query2.finance.yahoo.com/v8/finance/chart/${symEnc}?interval=${ivl}&range=1d&includePrePost=false&_=${ts}`;
 
-  // 1. 若已知最快可用代理，先單發 1 條請求（避開瀏覽器並發塞車與免費代理 429 限流）
   if (PREFERRED_PROXY_IDX >= 0 && PREFERRED_PROXY_IDX < PROXY_BUILDERS.length) {
     try {
       const fast = await fetchSingleProxy(PREFERRED_PROXY_IDX, url1, 3200);
       saveRealQuoteCache(symbol, fast);
       return fast;
-    } catch (e) {
-      PREFERRED_PROXY_IDX = -1;
-    }
+    } catch (e) { PREFERRED_PROXY_IDX = -1; }
   }
-
-  // 2. 尚未鎖定或原代理逾時時，4 個代理並行競速（3.8 秒逾時，誰先回就用誰）
   const tasks = PROXY_BUILDERS.map((_, idx) => fetchSingleProxy(idx, idx % 2 === 0 ? url1 : url2, 3800));
   try {
     const fresh = await Promise.any(tasks);
     saveRealQuoteCache(symbol, fresh);
     return fresh;
-  } catch (e) {
-    appendWebLog("WARN", `fetch ${symbol} (${ivl}) all proxies failed`);
-  }
+  } catch (e) { appendWebLog("WARN", `fetch ${symbol} (${ivl}) all proxies failed`); }
   return getFallbackQuote(symbol);
 }
 
+/* ================= 1:1 Kindle 頂部列與時鐘／日曆／看盤繪製 ================= */
+function getHeaderHeightPx(p) {
+  const sz = Number(p.top_font_size) || 19;
+  return scaleBySize(Math.max(46, Math.floor(sz * 2.1 + 8)));
+}
+
+function computeTopCenterText(p) {
+  const now = new Date();
+  const wdays = ["日", "一", "二", "三", "四", "五", "六"];
+  if (currentView === "year" && (p.cal_layout || "year_12") !== "year_12") {
+    return (yearView && yearView !== now.getFullYear()) ? `【${yearView}年】` : "";
+  }
+  const dtParts = [];
+  if (currentView === "year" && yearView && yearView !== now.getFullYear()) dtParts.push(`【${yearView}年】`);
+  let dc = "";
+  if (p.top_show_date !== false) dc += `${String(now.getMonth() + 1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")}`;
+  if (p.top_show_wday !== false) dc += `(${wdays[now.getDay()]})`;
+  if (dc) dtParts.push(dc);
+  if (p.top_show_time !== false) dtParts.push(formatTime12(now));
+  const leftTxt = dtParts.join(" ");
+  const wxTxt = navigator.onLine ? (weatherCache.text || "") : "離線";
+  if (leftTxt && wxTxt) return `${leftTxt} | ${wxTxt}`;
+  return leftTxt || wxTxt || "·";
+}
+
+function buildTopBarHtml(p, gridW, headerH, btnW, leftLabel, rightLabel) {
+  const barH = headerH - scaleBySize(4);
+  const hasLeft = Boolean(leftLabel);
+  const batTxt = (!rightLabel && p.top_show_battery !== false) ? "62%" : null;
+  const hasRight = Boolean(rightLabel);
+  const hasRightSlot = hasRight || Boolean(batTxt);
+  const trueCenter = (p.top_align !== "fill_center");
+  const padL = trueCenter && (!hasLeft) && hasRightSlot;
+  const padR = trueCenter && hasLeft && (!hasRightSlot);
+  const midW = Math.max(80, gridW - ((hasLeft || padL) ? btnW : 0) - ((hasRightSlot || padR) ? btnW : 0));
+  const topSz = Number(p.top_font_size) || 19;
+  const btnFontPx = getFacePx(Math.min(21, Math.max(16, topSz)), p);
+  const midFontPx = getFacePx(topSz, p);
+  const batFontPx = getFacePx(Math.min(20, Math.max(15, topSz)), p);
+  const bw = scaleBySize(2);
+  const centerTxt = computeTopCenterText(p);
+
+  let html = `<div class="k-topbar" style="width:${gridW}px; height:${headerH}px;">`;
+  if (hasLeft) {
+    html += `<div class="k-btn" style="width:${btnW}px; height:${barH}px; border:${bw}px solid #000; font-size:${btnFontPx}px;" onclick="event.stopPropagation(); handleTopLeftClick()">${leftLabel}</div>`;
+  } else if (padL) {
+    html += `<div style="width:${btnW}px; height:${barH}px; flex-shrink:0;"></div>`;
+  }
+  html += `<div id="top-center-el" class="k-top-mid" style="width:${midW}px; height:${barH}px; font-size:${midFontPx}px; font-weight:${p.cal_bold ? 900 : 600};" onclick="event.stopPropagation(); onTapTopCenterOrClock()">${centerTxt || "&nbsp;"}</div>`;
+  if (hasRight) {
+    html += `<div class="k-btn" style="width:${btnW}px; height:${barH}px; border:${bw}px solid #000; font-size:${btnFontPx}px;" onclick="event.stopPropagation(); handleTopRightClick()">${rightLabel}</div>`;
+  } else if (batTxt) {
+    html += `<div class="k-bat" style="width:${btnW}px; height:${barH}px; font-size:${batFontPx}px;" onclick="event.stopPropagation(); onTapTopCenterOrClock()">${batTxt}</div>`;
+  } else if (padR) {
+    html += `<div style="width:${btnW}px; height:${barH}px; flex-shrink:0;"></div>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+function getCurrentMonthSpanList(p) {
+  const now = new Date();
+  const layout = p.cal_layout || "year_12";
+  const baseY = yearView || now.getFullYear();
+  const baseM = (yearView && yearView !== now.getFullYear()) ? 1 : (now.getMonth() + 1);
+  if (layout === "year_12") {
+    const out = [];
+    for (let m = 1; m <= 12; m++) out.push({ y: baseY, m, showYear: false });
+    return out;
+  }
+  const count = layout === "months_9" ? 9 : (layout === "months_3" ? 3 : 6);
+  let startY = baseY, startM = baseM;
+  if (p.cal_range_mode === "fixed") {
+    startM = Math.max(1, Math.min(12, Number(p.cal_fixed_start_month) || 1));
+  } else {
+    const off = Number.isFinite(Number(p.cal_start_offset)) ? Number(p.cal_start_offset) : -2;
+    [startY, startM] = shiftMonth(baseY, baseM, off);
+  }
+  const list = [];
+  let prevYear = null;
+  for (let i = 0; i < count; i++) {
+    const [y, m] = shiftMonth(startY, startM, i);
+    list.push({ y, m, showYear: (i === 0) || (y !== prevYear) });
+    prevYear = y;
+  }
+  return list;
+}
+
+function buildWeekdayRowHtml(p, cellW, wkH, fontSz) {
+  const labels = (p.wd_style === "en") ? ["S","M","T","W","T","F","S"] : ["日","一","二","三","四","五","六"];
+  const cFg = grayHex(p.wknd_fg_hex !== undefined ? p.wknd_fg_hex : DEFAULT_PREFS.wknd_fg_hex);
+  const cBg = grayHex(p.wknd_bg_hex !== undefined ? p.wknd_bg_hex : DEFAULT_PREFS.wknd_bg_hex);
+  const fpx = getFacePx(fontSz, p);
+  let html = `<div class="k-wk-row" style="width:${cellW * 7}px; height:${wkH}px;">`;
+  labels.forEach((wn, idx) => {
+    const isWknd = (idx === 0 || idx === 6);
+    const fg = (p.style_mode === "classic" && isWknd) ? "#777777" : ((p.style_mode === "high_contrast" && isWknd) ? cFg : "#000000");
+    const bg = (p.style_mode === "high_contrast" && isWknd) ? cBg : "#ffffff";
+    html += `<div class="k-cell" style="width:${cellW}px; height:${wkH}px; background:${bg}; color:${fg}; font-size:${fpx}px; font-weight:900;">${wn}</div>`;
+  });
+  html += `</div>`;
+  return html;
+}
+
+function buildMonthDaysHtml(p, y, m, dim, firstWday, isCurYm, todayDay, cellW, cellH, fontSz) {
+  const style = p.style_mode || "high_contrast";
+  const cFg = grayHex(p.wknd_fg_hex !== undefined ? p.wknd_fg_hex : DEFAULT_PREFS.wknd_fg_hex);
+  const cBg = grayHex(p.wknd_bg_hex !== undefined ? p.wknd_bg_hex : DEFAULT_PREFS.wknd_bg_hex);
+  const fpx = getFacePx(fontSz, p);
+  const fw = p.cal_bold ? 900 : 500;
+  let html = "";
+  for (let row = 0; row < 6; row++) {
+    html += `<div class="k-day-row" style="width:${cellW * 7}px; height:${cellH}px;">`;
+    for (let col = 0; col < 7; col++) {
+      const slot = row * 7 + col;
+      const dNum = slot - firstWday + 1;
+      const valid = dNum >= 1 && dNum <= dim;
+      if (!valid) {
+        html += `<div class="k-cell" style="width:${cellW}px; height:${cellH}px;"></div>`;
+      } else {
+        const isToday = isCurYm && dNum === todayDay;
+        const isWknd = (col === 0 || col === 6);
+        const info = getDayHolidayInfo(y, m, dNum, isWknd);
+        let bg = "#ffffff", fg = "#000000", borderCss = "none";
+        if (isToday) {
+          bg = "#000000"; fg = "#ffffff";
+        } else if (info.isRest) {
+          if (style === "high_contrast") {
+            bg = cBg; fg = cFg;
+            if (info.hName) borderCss = "1px solid #000";
+          } else if (style === "pure_black") {
+            borderCss = info.hName ? "2px solid #000" : "1px solid #555";
+          } else {
+            fg = "#777777";
+            if (info.hName) borderCss = "1px solid #777";
+          }
+        }
+        html += `<div class="k-cell" style="width:${cellW}px; height:${cellH}px; background:${bg}; color:${fg}; border:${borderCss}; font-size:${fpx}px; font-weight:${fw};">${dNum}</div>`;
+      }
+    }
+    html += `</div>`;
+  }
+  return html;
+}
+
+// 1:1 對應 app.lua App:buildMonthGridRows（包含精確整數除法與空白列）
+function buildMonthGridRowsHtml(p, months, gridW, secH, isFullYear) {
+  const now = new Date();
+  const curY = now.getFullYear(), curM = now.getMonth() + 1, today = now.getDate();
+  const rowsN = Math.max(1, Math.floor(months.length / 3));
+  const colGap = scaleBySize(12), rowGap = scaleBySize(6);
+  const blockW = Math.max(42, Math.floor((gridW - colGap * 2) / 3));
+  const blockH = Math.max(80, Math.floor((secH - rowGap * (rowsN - 1)) / rowsN));
+  const titleH = scaleBySize(26);
+  const dayW = Math.floor(blockW / 7);
+  const showWk = isFullYear ? (p.year_wd_header === true) : (p.year_wd_header !== false);
+  const wkH = showWk ? scaleBySize(16) : 0;
+  const dayH = Math.max(10, Math.floor((blockH - titleH - wkH) / 6));
+  const titleBgNorm = isFullYear ? "#ffffff" : "#eeeeee";
+  const titleFontPx = getFacePx(isFullYear ? 21 : 19, p);
+  const calFontSz = Number(p.cal_font_size) || 19;
+
+  let html = `<div class="k-cal-grid" style="width:${gridW}px; height:${secH}px;">`;
+  for (let r = 0; r < rowsN; r++) {
+    html += `<div class="k-cal-row" style="margin-bottom:${r < rowsN - 1 ? rowGap : 0}px;">`;
+    for (let c = 0; c < 3; c++) {
+      const item = months[r * 3 + c];
+      if (item) {
+        const { y, m, showYear } = item;
+        ensureYearHolidays(y);
+        const isCurM = (y === curY && m === curM);
+        const firstWday = new Date(y, m - 1, 1).getDay();
+        const dim = new Date(y, m, 0).getDate();
+        const titleTxt = showYear ? `${y} ${m}月` : `${m}月`;
+        const titleBg = isCurM ? "#000000" : titleBgNorm;
+        const titleFg = isCurM ? "#ffffff" : "#000000";
+        html += `<div class="k-mblock" style="width:${dayW * 7}px; margin-right:${c < 2 ? colGap : 0}px;" onclick="event.stopPropagation(); openThreeMonth(${y}, ${m})">
+          <div class="k-mtitle" style="width:${dayW * 7}px; height:${titleH}px; background:${titleBg}; color:${titleFg}; font-size:${titleFontPx}px;">${titleTxt}</div>
+          ${showWk ? buildWeekdayRowHtml(p, dayW, wkH, 13) : ""}
+          ${buildMonthDaysHtml(p, y, m, dim, firstWday, isCurM, today, dayW, dayH, calFontSz)}
+        </div>`;
+      }
+    }
+    html += `</div>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+// 1:1 對應 app.lua App:buildClockPanelWidget
+function buildClockPanelHtml(p, panelW, panelH, overlayTopBar, leftBtnW) {
+  const now = new Date();
+  const wdays = ["日", "一", "二", "三", "四", "五", "六"];
+  const clk = formatClockMain(now, p.clock_24h !== false);
+  const dateStr = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")} 週${wdays[now.getDay()]}`;
+  const wxStr = navigator.onLine ? (weatherCache.text || "") : "離線";
+  const subSz = Number(p.clock_sub_size) || 18;
+  const subFontPx = getFacePx(subSz, p);
+  const pad = scaleBySize(4);
+
+  const cornerCss = (pos) => {
+    let s = `font-size:${subFontPx}px; max-width:${panelW - scaleBySize(12)}px; `;
+    if (pos === "tl" || pos === "bl") s += `left:${pad}px; text-align:left; `;
+    else if (pos === "tr" || pos === "br") s += `right:${pad}px; text-align:right; `;
+    else s += `left:50%; transform:translateX(-50%); text-align:center; `;
+    if (pos === "tl" || pos === "tr" || pos === "tc") s += `top:${pad}px;`;
+    else s += `bottom:${pad}px;`;
+    return s;
+  };
+
+  let corners = "";
+  if (p.clock_date_pos && p.clock_date_pos !== "off") {
+    corners += `<div id="clk-date" class="k-clk-corner" style="${cornerCss(p.clock_date_pos)}">${dateStr}</div>`;
+  }
+  if (p.clock_wx_pos && p.clock_wx_pos !== "off" && wxStr) {
+    corners += `<div id="clk-wx" class="k-clk-corner" style="${cornerCss(p.clock_wx_pos)}">${wxStr}</div>`;
+  }
+
+  let overlayHtml = "";
+  if (overlayTopBar) {
+    const btnH = scaleBySize(38);
+    const bw = scaleBySize(2);
+    const bFontPx = getFacePx(18, p);
+    if (p.top_show_left !== false) {
+      overlayHtml += `<div class="k-ov-btn" style="top:0; left:0; width:${leftBtnW}px; height:${btnH}px; border:${bw}px solid #000; font-size:${bFontPx}px;" onclick="event.stopPropagation(); handleTopLeftClick()">看盤</div>`;
+    }
+    if (p.top_show_battery !== false) {
+      overlayHtml += `<div class="k-ov-bat" style="top:0; right:${scaleBySize(4)}px; height:${btnH}px; font-size:${bFontPx}px;" onclick="event.stopPropagation(); onTapTopCenterOrClock()">62%</div>`;
+    }
+  }
+
+  const isStacked = (p.clock_style === "stacked");
+  return `<div class="k-clock-panel" id="clock-panel" data-pw="${panelW}" data-ph="${panelH}" data-ov="${overlayTopBar ? 1 : 0}" data-lbtn="${leftBtnW}" style="width:${panelW}px; height:${panelH}px;" onclick="event.stopPropagation(); onTapTopCenterOrClock()">
+    ${overlayHtml}
+    ${corners}
+    <div class="k-clock-wrap" id="clk-wrap">
+      <div class="k-clock-digits ${isStacked ? "stacked" : ""}" id="clk-digits">
+        <span class="k-clk-num" id="clk-hh">${clk.hh}</span>
+        <span class="k-clk-colon" id="clk-colon" aria-hidden="true"><span class="k-clk-dot"></span><span class="k-clk-dot"></span></span>
+        <span class="k-clk-row"><span class="k-clk-num" id="clk-mm">${clk.mm}</span>${clk.suffix ? `<span class="k-clk-ampm" id="clk-ampm">${clk.suffix}</span>` : ""}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+// 1:1 對應 app.lua ClockPanel:paintTo 實體像素字級與冒號計算（完全免疫 CSS scale 縮放誤差）
+function fitClockDigits() {
+  const panel = document.getElementById("clock-panel");
+  const wrap = document.getElementById("clk-wrap");
+  const digits = document.getElementById("clk-digits");
+  const colon = document.getElementById("clk-colon");
+  const amEl = document.getElementById("clk-ampm");
+  if (!panel || !wrap || !digits) return;
+  const p = getPrefs();
+  const pw = Number(panel.dataset.pw) || panel.offsetWidth;
+  const ph = Number(panel.dataset.ph) || panel.offsetHeight;
+  const overlayTopBar = panel.dataset.ov === "1";
+  const leftBtnW = Number(panel.dataset.lbtn) || scaleBySize(86);
+  if (!pw || !ph) return;
+
+  const dpos = p.clock_date_pos || "bl";
+  const wpos = p.clock_wx_pos || "br";
+  const subSz = Number(p.clock_sub_size) || 18;
+  const hasTop = ["tl","tr","tc"].includes(dpos) || ["tl","tr","tc"].includes(wpos);
+  const hasBot = ["bl","br","bc"].includes(dpos) || ["bl","br","bc"].includes(wpos);
+  const subH = scaleBySize(Math.floor(subSz * 1.45));
+  const topSafe = hasTop ? (subH + scaleBySize(4)) : scaleBySize(2);
+  const botSafe = hasBot ? (subH + scaleBySize(4)) : scaleBySize(2);
+
+  const yOff = Math.max(-50, Math.min(50, Number.isFinite(Number(p.clock_y_offset)) ? Number(p.clock_y_offset) : -15));
+  const norm = (yOff + 50) / 100;
+  const btnHOv = scaleBySize(38);
+  let effTopSafe = topSafe;
+  let sidePad = scaleBySize(12);
+  if (overlayTopBar && !hasTop && norm < 0.12) {
+    sidePad = leftBtnW * 2 + scaleBySize(16);
+  } else if (overlayTopBar && !hasTop && norm < 0.30) {
+    effTopSafe = Math.max(topSafe, btnHOv + scaleBySize(4));
+  }
+  const cAvailH = Math.max(30, ph - effTopSafe - botSafe);
+  const availW = Math.max(100, pw - sidePad);
+
+  const isStacked = (p.clock_style === "stacked");
+  digits.classList.toggle("stacked", isStacked);
+  const tight = (p.clock_tight !== false);
+  const fillPct = Math.max(40, Math.min(110, Number(p.clock_fill_pct) || 100));
+  const colonAdj = Math.max(-20, Math.min(20, Number(p.clock_colon_y) || 0));
+
+  const applySizing = (px) => {
+    digits.style.fontSize = `${px}px`;
+    digits.style.letterSpacing = tight ? "-0.04em" : "-0.01em";
+    if (isStacked) {
+      digits.style.gap = `${Math.max(scaleBySize(4), Math.round(px * 0.08))}px`;
+      if (amEl) { amEl.style.fontSize = `${Math.max(20, Math.round(px * 0.22))}px`; amEl.style.marginLeft = `${scaleBySize(6)}px`; }
+    } else {
+      digits.style.gap = "0px";
+      if (amEl) { amEl.style.fontSize = `${Math.max(20, Math.round(px * 0.26))}px`; amEl.style.marginLeft = `${scaleBySize(6)}px`; }
+      if (colon) {
+        const cw = Math.max(scaleBySize(10), Math.round(px * (tight ? 0.22 : 0.30)));
+        const dot = Math.max(scaleBySize(5), Math.round(px * 0.125));
+        const gap = Math.max(dot + scaleBySize(2), Math.round(px * 0.19));
+        colon.style.width = `${cw}px`;
+        colon.style.gap = `${gap}px`;
+        colon.style.transform = `translateY(${Math.round(px * (-0.055 + colonAdj * 0.01))}px)`;
+        colon.querySelectorAll(".k-clk-dot").forEach(d => { d.style.width = `${dot}px`; d.style.height = `${dot}px`; });
+      }
+    }
+  };
+
+  // 以 100px 實測未縮放像素寬高（offsetWidth / offsetHeight 不受 CSS transform: scale 影響）
+  applySizing(100);
+  const mw = digits.offsetWidth;
+  const mh = digits.offsetHeight;
+  if (!mw || !mh) return;
+
+  const fullPx = Math.min(100 * ((availW * 0.95) / mw), 100 * ((cAvailH * 0.95) / mh));
+  const maxCap = getFaceRawPx(isStacked ? 340 : 280);
+  let finalPx = Math.max(36, Math.min(maxCap, Math.floor(fullPx * (fillPct / 100))));
+  applySizing(finalPx);
+
+  let fw = digits.offsetWidth, fh = digits.offsetHeight;
+  if (fw > availW || fh > cAvailH) {
+    const fixR = Math.min(availW / Math.max(1, fw), cAvailH / Math.max(1, fh)) * 0.97;
+    finalPx = Math.max(32, Math.floor(finalPx * fixR));
+    applySizing(finalPx);
+    fh = digits.offsetHeight;
+  }
+
+  const freeY = Math.max(0, cAvailH - fh);
+  wrap.style.top = `${Math.max(0, Math.round(effTopSafe + freeY * norm))}px`;
+}
+
+function getAutoClockPct(mCount) {
+  if (mCount === 9) return 26;
+  if (mCount === 3) return 60;
+  return 42;
+}
+
+// 1:1 對應 app.lua App:showYearCalendar
+function renderYearOrComboView(root, p) {
+  const now = new Date();
+  lastRenderedDateKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
+  const padX = scaleBySize(10), padY = scaleBySize(8);
+  const btnW = scaleBySize(86);
+  const gridW = K_SW - padX * 2;
+  const layout = p.cal_layout || "year_12";
+  const isFullYear = (layout === "year_12");
+  const clkPos = p.clock_pos || "top";
+  const useOverlay = (!isFullYear) && (clkPos === "top") && (p.top_bar_overlay !== false);
+
+  const headerH = useOverlay ? scaleBySize(40) : getHeaderHeightPx(p);
+  const gapTop = useOverlay ? 0 : scaleBySize(6);
+  const leftLbl = (p.top_show_left !== false) ? "看盤" : null;
+  const rightLbl = (p.top_show_exit === true) ? "退出" : null;
+
+  let curY = padY;
+  let bodyHtml = "";
+  if (!useOverlay) {
+    bodyHtml += buildTopBarHtml(p, gridW, headerH, btnW, leftLbl, rightLbl);
+    bodyHtml += `<div style="height:${gapTop}px; flex-shrink:0;"></div>`;
+    curY = padY + headerH + gapTop;
+  }
+
+  const availH = K_SH - padY - curY;
+  const months = getCurrentMonthSpanList(p);
+
+  if (isFullYear) {
+    bodyHtml += buildMonthGridRowsHtml(p, months, gridW, availH, true);
+  } else {
+    const mCount = months.length;
+    const customPct = Number(p.clock_height_pct) || 0;
+    const clkPct = (customPct > 0) ? Math.max(15, Math.min(75, customPct)) : getAutoClockPct(mCount);
+    const divH = (p.clock_divider !== false) ? scaleBySize(8) : scaleBySize(4);
+    const divCount = (clkPos === "middle" && mCount >= 6) ? 2 : 1;
+    const bodyH = Math.max(120, availH - divH * divCount);
+    const clkH = Math.floor(bodyH * (clkPct / 100));
+    const calH = bodyH - clkH;
+
+    const divHtml = (p.clock_divider !== false)
+      ? `<div class="k-divider" style="height:${divH}px;"><div class="k-divider-line"></div></div>`
+      : `<div style="height:${divH}px; flex-shrink:0;"></div>`;
+
+    if (clkPos === "top") {
+      bodyHtml += buildClockPanelHtml(p, gridW, clkH, useOverlay, btnW);
+      bodyHtml += divHtml;
+      bodyHtml += buildMonthGridRowsHtml(p, months, gridW, calH, false);
+    } else if (clkPos === "bottom") {
+      bodyHtml += buildMonthGridRowsHtml(p, months, gridW, calH, false);
+      bodyHtml += divHtml;
+      bodyHtml += buildClockPanelHtml(p, gridW, clkH, false, btnW);
+    } else {
+      const splitN = (mCount >= 6) ? 3 : 0;
+      if (splitN > 0) {
+        const topH = Math.floor(calH * (splitN / mCount));
+        const botH = calH - topH;
+        bodyHtml += buildMonthGridRowsHtml(p, months.slice(0, splitN), gridW, topH, false);
+        bodyHtml += divHtml;
+        bodyHtml += buildClockPanelHtml(p, gridW, clkH, false, btnW);
+        bodyHtml += divHtml;
+        bodyHtml += buildMonthGridRowsHtml(p, months.slice(splitN), gridW, botH, false);
+      } else {
+        bodyHtml += buildClockPanelHtml(p, gridW, clkH, false, btnW);
+        bodyHtml += divHtml;
+        bodyHtml += buildMonthGridRowsHtml(p, months, gridW, calH, false);
+      }
+    }
+  }
+
+  root.innerHTML = `<div style="width:${K_SW}px; height:${K_SH}px; padding:${padY}px ${padX}px; display:flex; flex-direction:column; align-items:flex-start; background:#fff;" onclick="idleSeconds=0; navAwaySeconds=0;">${bodyHtml}</div>`;
+  if (!isFullYear) requestAnimationFrame(fitClockDigits);
+}
+
+// 1:1 對應 app.lua App:showThreeMonthCalendar
+function renderThreeMonthView(root, p) {
+  const now = new Date();
+  const padX = scaleBySize(10), padY = scaleBySize(8);
+  const headerH = getHeaderHeightPx(p), btnW = scaleBySize(86), gapTop = scaleBySize(6);
+  const gridW = K_SW - padX * 2;
+  const blockGap = scaleBySize(8);
+  const blockH = Math.floor((K_SH - padY * 2 - headerH - gapTop - scaleBySize(4) - blockGap * 2) / 3);
+  const leftLbl = (p.top_show_left !== false) ? "看盤" : null;
+  const rightLbl = (p.top_show_left !== false) ? "日曆" : null;
+
+  let bodyHtml = buildTopBarHtml(p, gridW, headerH, btnW, leftLbl, rightLbl);
+  bodyHtml += `<div style="height:${gapTop}px; flex-shrink:0;"></div>`;
+
+  [-1, 0, 1].forEach((delta, idx) => {
+    const [y, m] = shiftMonth(focusYear, focusMonth, delta);
+    ensureYearHolidays(y);
+    const isFocus = (delta === 0);
+    const firstWday = new Date(y, m - 1, 1).getDay();
+    const dim = new Date(y, m, 0).getDate();
+    const border = scaleBySize(isFocus ? 3 : 1);
+    const bPad = scaleBySize(4);
+    const mTitleH = scaleBySize(26);
+    const showWk = (p.show_wd_header !== false);
+    const wkH = showWk ? scaleBySize(22) : 0;
+    const cellW = Math.floor((gridW - border * 2 - bPad * 2) / 7);
+    const cellH = Math.floor((blockH - border * 2 - bPad * 2 - mTitleH - wkH) / 6);
+    const titleFontPx = getFacePx(19, p);
+    const dayFontSz = isFocus ? (Number(p.three_focus_size) || 23) : (Number(p.three_other_size) || 20);
+    const summary = buildMonthHolidaySummary(y, m, dim);
+
+    bodyHtml += `<div class="k-three-card" style="width:${gridW}px; height:${blockH}px; padding:${bPad}px; border:${border}px solid #000; border-radius:${scaleBySize(6)}px; margin-bottom:${idx < 2 ? blockGap : 0}px;" onclick="event.stopPropagation(); manualOverride=true; goYear()">
+      <div class="k-mtitle" style="width:${cellW * 7}px; height:${mTitleH}px; background:${isFocus ? "#000" : "#fff"}; color:${isFocus ? "#fff" : "#000"}; font-size:${titleFontPx}px;">${y} 年 ${String(m).padStart(2,"0")} 月${summary}</div>
+      ${showWk ? buildWeekdayRowHtml(p, cellW, wkH, 16) : ""}
+      ${buildMonthDaysHtml(p, y, m, dim, firstWday, (now.getFullYear() === y && now.getMonth() + 1 === m), now.getDate(), cellW, cellH, dayFontSz)}
+    </div>`;
+  });
+
+  root.innerHTML = `<div style="width:${K_SW}px; height:${K_SH}px; padding:${padY}px ${padX}px; display:flex; flex-direction:column; align-items:flex-start; background:#fff;">${bodyHtml}</div>`;
+}
+
+/* ================= 1:1 對應 app.lua 看盤卡片與走勢圖 ================= */
 function fmtVolShort(v) {
   if (v >= 1e8) return (v >= 1e9 ? (v / 1e8).toFixed(0) : (v / 1e8).toFixed(1)) + "億";
   if (v >= 1e4) return (v >= 1e5 ? (v / 1e4).toFixed(0) : (v / 1e4).toFixed(1)) + "萬";
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + "K";
   return String(Math.round(v));
 }
 
-function drawChart(canvas, quote, compact) {
+function drawChart(canvas, quote, compact, logicalW, logicalH) {
   const p = getPrefs();
-  if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  canvas.width = rect.width * dpr; canvas.height = rect.height * dpr;
-  const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
-  const w = rect.width, h = rect.height;
+  if (!canvas || !logicalW || !logicalH) return;
+  canvas.width = logicalW;
+  canvas.height = logicalH;
+  const ctx = canvas.getContext("2d");
+  const w = logicalW, h = logicalH;
+  const fontFam = getFontCss(p.font_face);
+
   if (!quote || quote.isPlaceholder || !quote.series || quote.series.length === 0) {
-    ctx.strokeStyle = "#999"; ctx.lineWidth = 1;
-    ctx.strokeRect(6, 5, Math.max(20, w - 12), Math.max(20, h - 10));
-    ctx.font = `800 ${compact ? 11 : 13}px sans-serif`; ctx.fillStyle = "#444";
+    ctx.strokeStyle = "#999"; ctx.lineWidth = 2;
+    ctx.strokeRect(10, 8, Math.max(20, w - 20), Math.max(20, h - 16));
+    ctx.font = `800 ${getFacePx(compact ? 12 : 14, p)}px ${fontFam}`; ctx.fillStyle = "#444";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(navigator.onLine ? "正在同步真實盤面走勢..." : "離線中，尚無快取走勢", w / 2, h / 2);
     return;
   }
+
   const prev = quote.prev || 100, series = quote.series;
   const fullDay = p.chart_full_day !== false, symY = p.chart_sym_y !== false;
   const showY = p.chart_show_yaxis !== false, showX = p.chart_show_xaxis !== false;
-  const showGrid = p.chart_show_grid !== false, showHL = p.chart_show_hl !== false, showVol = p.chart_show_vol !== false;
+  const showGrid = p.chart_show_grid !== false;
+  const showHL = (p.chart_show_hl !== false) && (!compact || h >= scaleBySize(95));
+  const showVol = (p.chart_show_vol !== false) && (!compact || h >= scaleBySize(105));
   const useTs = fullDay && quote.sessStart && quote.sessEnd && (quote.sessEnd > quote.sessStart) && (series[0].ts !== null);
   const sessSpan = useTs ? (quote.sessEnd - quote.sessStart) : 1, gmtOff = quote.gmtOffset || 28800;
 
@@ -1274,22 +1650,38 @@ function drawChart(canvas, quote, compact) {
   });
   let minV, maxV;
   if (symY) {
-    const dev = Math.max(Math.abs(hiV - prev), Math.abs(loV - prev), Math.max(0.05, Math.abs(prev) * 0.002)) * 1.08;
+    const dev = Math.max(Math.abs(hiV - prev), Math.abs(loV - prev), Math.max(0.05, Math.abs(prev) * 0.002)) * (showHL ? 1.15 : 1.08);
     minV = prev - dev; maxV = prev + dev;
   } else {
     minV = Math.min(prev, loV); maxV = Math.max(prev, hiV);
-    const sp = Math.max(0.01, maxV - minV); minV -= sp * 0.1; maxV += sp * 0.1;
+    const sp = Math.max(0.01, maxV - minV); minV -= sp * 0.12; maxV += sp * 0.14;
   }
-  const leftW = showY ? (compact ? 38 : 54) : 6, rightPad = 6, topPad = 5, botH = showX ? (compact ? 14 : 18) : 5;
-  const ox = leftW, cw = Math.max(20, w - leftW - rightPad), totalH = Math.max(28, h - topPad - botH);
-  const volH = showVol ? Math.max(16, Math.floor(totalH * 0.24)) : 0, volGap = showVol ? 4 : 0;
-  const priceH = Math.max(20, totalH - volH - volGap), priceOy = topPad, priceBotY = priceOy + priceH, volOy = priceBotY + volGap;
+
+  const axisPx = getFacePx(compact ? 11 : 13, p);
+  const hlPx = getFacePx(compact ? 11 : 14, p);
+  const fmtP = v => prev >= 1000 ? (compact ? v.toFixed(0) : v.toFixed(2)) : (compact ? v.toFixed(1) : v.toFixed(2));
+  const yVals = symY ? [maxV, (maxV + prev) * 0.5, prev, (prev + minV) * 0.5, minV] : [maxV, (maxV + minV) * 0.5, minV];
+
+  let leftW = scaleBySize(compact ? 4 : 6);
+  if (showY) {
+    ctx.font = `800 ${axisPx}px ${fontFam}`;
+    let maxTw = 0;
+    yVals.forEach(vv => { maxTw = Math.max(maxTw, ctx.measureText(fmtP(vv)).width); });
+    if (showVol && maxVol > 0) maxTw = Math.max(maxTw, ctx.measureText(fmtVolShort(maxVol)).width);
+    leftW = Math.ceil(maxTw) + scaleBySize(6);
+  }
+  const padTop = scaleBySize(4), padRight = scaleBySize(4);
+  const botH = showX ? (axisPx + scaleBySize(6)) : scaleBySize(compact ? 4 : 6);
+  const ox = leftW, cw = Math.max(20, w - leftW - padRight), totalH = Math.max(28, h - padTop - botH);
+  const volGap = showVol ? scaleBySize(4) : 0;
+  const volH = showVol ? Math.max(scaleBySize(18), Math.floor(totalH * 0.24)) : 0;
+  const priceH = Math.max(22, totalH - volH - volGap), priceOy = padTop, priceBotY = priceOy + priceH, volOy = priceBotY + volGap;
   const toY = v => Math.max(priceOy, Math.min(priceBotY, priceBotY - ((v - minV) / Math.max(0.0001, maxV - minV)) * priceH));
   const toX = i => useTs ? ox + Math.max(0, Math.min(1, (series[i].ts - quote.sessStart) / sessSpan)) * cw
     : (series.length > 1 ? ox + (i / (series.length - 1)) * cw : ox);
   const py = toY(prev);
 
-  ctx.strokeStyle = "#999"; ctx.lineWidth = 1;
+  ctx.strokeStyle = "#999"; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(ox, priceOy); ctx.lineTo(ox, priceBotY); ctx.lineTo(ox + cw, priceBotY); ctx.stroke();
   if (showVol) {
     ctx.beginPath(); ctx.moveTo(ox, volOy); ctx.lineTo(ox, volOy + volH); ctx.moveTo(ox, volOy); ctx.lineTo(ox + cw, volOy); ctx.moveTo(ox, volOy + volH); ctx.lineTo(ox + cw, volOy + volH); ctx.stroke();
@@ -1301,10 +1693,10 @@ function drawChart(canvas, quote, compact) {
     while (hLoc <= eLoc) { ticks.push({ frac: (hLoc - sLoc) / sessSpan, lbl: String(Math.floor((hLoc % 86400) / 3600)).padStart(2, "0") }); hLoc += 3600; }
   }
   if (showGrid) {
-    ctx.save(); ctx.strokeStyle = "#DDD"; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    ctx.save(); ctx.strokeStyle = "#CCC"; ctx.lineWidth = 1.5; ctx.setLineDash([2, scaleBySize(4)]);
     const hVals = symY ? [maxV, (maxV + prev) * 0.5, (prev + minV) * 0.5, minV] : [maxV, (maxV + minV) * 0.5, minV];
-    hVals.forEach(hv => { const gy = toY(hv); ctx.beginPath(); ctx.moveTo(ox + 1, gy); ctx.lineTo(ox + cw, gy); ctx.stroke(); });
-    ticks.forEach(tk => { const gx = ox + tk.frac * cw; ctx.beginPath(); ctx.moveTo(gx, priceOy + 1); ctx.lineTo(gx, showVol ? volOy + volH : priceBotY); ctx.stroke(); });
+    hVals.forEach(hv => { const gy = toY(hv); ctx.beginPath(); ctx.moveTo(ox + 2, gy); ctx.lineTo(ox + cw, gy); ctx.stroke(); });
+    ticks.forEach(tk => { const gx = ox + tk.frac * cw; ctx.beginPath(); ctx.moveTo(gx, priceOy + 2); ctx.lineTo(gx, priceBotY); ctx.stroke(); });
     ctx.restore();
   }
   if (series.length >= 2) {
@@ -1318,91 +1710,141 @@ function drawChart(canvas, quote, compact) {
       }
     }
   }
-  ctx.save(); ctx.strokeStyle = "#555"; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+  ctx.save(); ctx.strokeStyle = "#555"; ctx.lineWidth = 2; ctx.setLineDash([scaleBySize(6), scaleBySize(4)]);
   ctx.beginPath(); ctx.moveTo(ox, py); ctx.lineTo(ox + cw, py); ctx.stroke(); ctx.restore();
   if (series.length >= 2) {
-    ctx.strokeStyle = "#000"; ctx.lineWidth = compact ? 2 : 3; ctx.lineJoin = "round";
+    ctx.strokeStyle = "#000"; ctx.lineWidth = scaleBySize(compact ? 2 : 3); ctx.lineJoin = "round";
     ctx.beginPath();
     let lx = ox, ly = py;
     series.forEach((pt, i) => { const x = toX(i), y = toY(pt.close); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); lx = x; ly = y; });
     ctx.stroke();
-    const d = compact ? 4 : 6; ctx.fillStyle = "#000"; ctx.fillRect(lx - d / 2, ly - d / 2, d, d);
+    const d = scaleBySize(compact ? 5 : 6); ctx.fillStyle = "#000"; ctx.fillRect(lx - d / 2, ly - d / 2, d, d);
   }
   if (showVol && maxVol > 0) {
-    ctx.fillStyle = "#666";
-    const bw = Math.max(1, Math.min(3, Math.floor(cw / 200)));
+    ctx.fillStyle = "#555";
+    const bw = Math.max(1, Math.min(3, Math.floor(cw / 220)));
     series.forEach((pt, i) => { if ((pt.vol || 0) > 0) { const bh = Math.max(1, Math.floor((pt.vol / maxVol) * (volH - 2))); ctx.fillRect(toX(i), volOy + volH - bh, bw, bh); } });
   }
   if (showY) {
-    ctx.font = `800 ${compact ? 9 : 11}px sans-serif`; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    const fmtP = v => prev >= 1000 ? (compact ? v.toFixed(0) : v.toFixed(1)) : v.toFixed(1);
-    const yVals = symY ? [maxV, (maxV + prev) * 0.5, prev, (prev + minV) * 0.5, minV] : [maxV, (maxV + minV) * 0.5, minV];
-    yVals.forEach((vv, idx) => { ctx.fillStyle = (symY && idx > 2) ? "#666" : "#000"; ctx.fillText(fmtP(vv), ox - 4, Math.max(priceOy + 5, Math.min(priceBotY - 5, toY(vv)))); });
-    if (showVol && maxVol > 0) { ctx.fillStyle = "#666"; ctx.textBaseline = "top"; ctx.fillText(fmtVolShort(maxVol), ox - 4, volOy + 1); }
+    ctx.font = `800 ${axisPx}px ${fontFam}`; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    yVals.forEach((vv, idx) => { ctx.fillStyle = (symY && idx > 2) ? "#555" : "#000"; ctx.fillText(fmtP(vv), ox - scaleBySize(4), Math.max(priceOy + axisPx / 2, Math.min(priceBotY - axisPx / 2, toY(vv)))); });
+    if (showVol && maxVol > 0) { ctx.fillStyle = "#555"; ctx.textBaseline = "top"; ctx.fillText(fmtVolShort(maxVol), ox - scaleBySize(4), volOy + 2); }
   }
   if (showX && ticks.length > 0) {
-    ctx.font = `900 ${compact ? 9 : 11}px sans-serif`; ctx.fillStyle = "#000"; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ticks.forEach(tk => ctx.fillText(tk.lbl, ox + tk.frac * cw, (showVol ? volOy + volH : priceBotY) + 2));
+    ctx.font = `900 ${axisPx}px ${fontFam}`; ctx.fillStyle = "#000"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ticks.forEach(tk => ctx.fillText(tk.lbl, ox + tk.frac * cw, (showVol ? volOy + volH : priceBotY) + 3));
   }
   if (showHL && series.length > 0) {
     const hlMode = p.chart_hl_mode || "smart";
-    ctx.font = `900 ${compact ? 9 : 11}px sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-    const fmtP = v => prev >= 1000 ? v.toFixed(1) : v.toFixed(2);
-    const hTxt = fmtP(hiV), hw = Math.max(28, ctx.measureText(hTxt).width + 4);
-    const hx = Math.min(ox + cw - hw - 2, Math.max(ox + 2, toX(hiIdx) - hw / 2));
-    const hy = (hlMode === "bottom") ? Math.min(priceBotY - 2, toY(hiV) + 13) : Math.max(priceOy + 12, toY(hiV) - 3);
-    ctx.fillStyle = "#fff"; ctx.fillRect(hx - 1, hy - 11, hw + 2, 12); ctx.fillStyle = "#000"; ctx.fillText(hTxt, hx + 1, hy);
-    if (Math.abs(hiV - loV) > 0.01) {
-      const lTxt = fmtP(loV), lw = Math.max(28, ctx.measureText(lTxt).width + 4);
-      const lx = Math.min(ox + cw - lw - 2, Math.max(ox + 2, toX(loIdx) - lw / 2));
-      let ly = (hlMode === "top") ? Math.max(priceOy + 12, toY(loV) - 3) : Math.min(priceBotY - 2, toY(loV) + 13);
-      if (Math.abs(lx - hx) < (hw + lw) * 0.55 && Math.abs(ly - hy) < 14) ly = Math.min(priceBotY - 2, hy + 14);
-      ctx.fillStyle = "#fff"; ctx.fillRect(lx - 1, ly - 11, lw + 2, 12); ctx.fillStyle = "#000"; ctx.fillText(lTxt, lx + 1, ly);
-    }
+    ctx.font = `900 ${hlPx}px ${fontFam}`; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    const paintHL = (ax, ay, txt, above) => {
+      const tw = ctx.measureText(txt).width;
+      const rx = Math.max(ox + 2, Math.min(ox + cw - tw - 6, ax - tw / 2));
+      const ry = above ? Math.max(priceOy + 1, ay - hlPx - 5) : Math.min(priceBotY - hlPx - 2, ay + 5);
+      ctx.fillStyle = "#fff"; ctx.fillRect(rx - 3, ry - 2, tw + 6, hlPx + 4);
+      ctx.fillStyle = "#000"; ctx.fillText(txt, rx, ry);
+    };
+    paintHL(toX(hiIdx), toY(hiV), fmtP(hiV), hlMode !== "bottom");
+    if (Math.abs(hiV - loV) > 0.0001) paintHL(toX(loIdx), toY(loV), fmtP(loV), hlMode === "top");
   }
 }
 
-function paintStockCards(root, stocks, quotes, note) {
-  const p = getPrefs();
-  const layoutKey = p.stock_layout || "dual";
+function paintStockViewHtml(root, p, stocks, quotes, note) {
+  const padX = scaleBySize(10), padY = scaleBySize(8);
+  const headerH = getHeaderHeightPx(p), btnW = scaleBySize(86), gapTop = scaleBySize(6);
+  const gridW = K_SW - padX * 2;
   const grid = getStockGridSpec(p);
   const showChart = shouldShowStockChart(p, grid);
-  const isCompact = grid.total >= 4;
+  const leftLbl = (p.top_show_left !== false) ? "日曆" : null;
+  const rightLbl = (p.top_show_exit === true) ? "退出" : null;
+
+  const footerFontPx = getFacePx(14, p);
+  const footerH = note ? (footerFontPx + scaleBySize(10)) : 0;
+  const availH = K_SH - padY * 2 - headerH - gapTop - footerH;
+  const colGap = scaleBySize(grid.cols >= 3 ? 6 : 8);
+  const rowGap = scaleBySize(grid.rows >= 4 ? 6 : 8);
+  const cardW = Math.floor((gridW - colGap * (grid.cols - 1)) / grid.cols);
+  const cardH = Math.floor((availH - rowGap * grid.rows) / grid.rows);
+  const compact = grid.total >= 4;
   const isDense = grid.total >= 12;
+  const isMid = grid.total >= 6 && grid.total <= 8;
 
-  let html = `<div class="stock-wrap" onclick="manualOverride=true; goYear()"><div class="stock-grid ${layoutKey}">`;
-  stocks.forEach((s, i) => {
-    const q = quotes[i];
-    const isFlat = q.isPlaceholder ? true : (typeof q.isFlat === "boolean" ? q.isFlat : Math.abs(q.diff || 0) < 0.0001);
-    const isUp = !isFlat && (q.diff > 0);
-    const arrow = isFlat ? "─" : (isUp ? "▲" : "▼");
-    const badgeCls = isFlat ? "flat" : (isUp ? "up" : "down");
+  let bodyHtml = buildTopBarHtml(p, gridW, headerH, btnW, leftLbl, rightLbl);
+  bodyHtml += `<div style="height:${gapTop}px; flex-shrink:0;"></div>`;
+  bodyHtml += `<div class="k-stock-wrap" style="width:${gridW}px;" onclick="manualOverride=true; goYear()">`;
 
-    if (!showChart) {
-      const pctTxt = q.changePct || (q.isPlaceholder ? "讀取中" : `${q.diff >= 0 ? "+" : ""}${((q.diff / Math.max(0.01, q.prev)) * 100).toFixed(2)}%`);
-      const diffTxt = q.changeDiff || (q.isPlaceholder ? "--" : `${q.diff >= 0 ? "+" : ""}${q.diff.toFixed(2)}`);
-      const badgeTxt = q.isPlaceholder ? "讀取中..." : (isDense ? `${arrow} ${pctTxt}` : `${arrow} ${q.change}`);
-      const metaTxt = q.isPlaceholder ? "昨-- 高-- 低--"
-        : (isDense ? `${diffTxt} 昨${q.prev.toFixed(1)}` : `昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}`);
-      html += `<div class="stock-card broker-tile">
-        <div class="b-name">${s.name}${s.locked ? " [定]" : ""}</div>
-        <div class="b-price">${q.price}</div>
-        <div class="b-badge ${badgeCls}">${badgeTxt}</div>
-        <div class="b-meta">${metaTxt}</div>
-      </div>`;
-    } else {
-      html += `<div class="stock-card">
-        <div class="s-header"><span class="s-name">${s.name}${s.locked ? " [定]" : ""}</span>
-        <span class="s-meta">${q.isPlaceholder ? "昨-- 高-- 低--" : `昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}`}</span></div>
-        <div class="s-main"><span class="s-price">${q.price}</span>
-        <span class="s-badge ${badgeCls}">${arrow} ${q.change}</span></div>
-        <div class="chart-box"><canvas id="cv-${i}"></canvas></div></div>`;
+  const chartJobs = [];
+  for (let r = 0; r < grid.rows; r++) {
+    bodyHtml += `<div class="k-stock-row" style="margin-bottom:${rowGap}px;">`;
+    for (let c = 0; c < grid.cols; c++) {
+      const i = r * grid.cols + c;
+      const s = stocks[i] || { code: "--", name: "--", locked: false };
+      const q = quotes[i] || getFallbackQuote(s.code);
+      const isFlat = q.isPlaceholder ? true : (typeof q.isFlat === "boolean" ? q.isFlat : Math.abs(q.diff || 0) < 0.0001);
+      const isUp = !isFlat && (q.diff > 0);
+      const arrow = isFlat ? "─" : (isUp ? "▲" : "▼");
+      const badgeBg = isUp ? "#000" : "#fff";
+      const badgeFg = isUp ? "#fff" : "#000";
+      const badgeBc = isFlat ? "#555" : "#000";
+      const mr = (c < grid.cols - 1) ? colGap : 0;
+
+      if (!showChart) {
+        const pad = scaleBySize(isDense ? 6 : (isMid ? 8 : 12));
+        const innerW = Math.max(40, cardW - pad * 2);
+        const bw = scaleBySize(isDense ? 2 : 3);
+        const rad = scaleBySize(isDense ? 6 : 9);
+        const namePx = getFacePx(isDense ? 17 : (isMid ? 20 : 26), p);
+        const pricePx = getFacePx(isDense ? 26 : (isMid ? 34 : 48), p);
+        const badgePx = getFacePx(isDense ? 14 : (isMid ? 18 : 24), p);
+        const metaPx = getFacePx(isDense ? 11 : (isMid ? 13 : 16), p);
+        const pctTxt = q.changePct || (q.isPlaceholder ? "讀取中" : `${q.diff >= 0 ? "+" : ""}${((q.diff / Math.max(0.01, q.prev)) * 100).toFixed(2)}%`);
+        const diffTxt = q.changeDiff || (q.isPlaceholder ? "--" : `${q.diff >= 0 ? "+" : ""}${q.diff.toFixed(2)}`);
+        const badgeTxt = q.isPlaceholder ? "讀取中..." : (isDense ? `${arrow} ${pctTxt}` : `${arrow} ${q.change}`);
+        const metaTxt = q.isPlaceholder ? "昨-- 高-- 低--" : (isDense ? `${diffTxt}  昨${q.prev.toFixed(1)}` : `昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}`);
+
+        bodyHtml += `<div class="k-broker-card" style="width:${cardW}px; height:${cardH}px; padding:${pad}px; border:${bw}px solid #000; border-radius:${rad}px; margin-right:${mr}px; gap:${scaleBySize(isDense ? 3 : 6)}px;">
+          <div style="width:${innerW}px; font-size:${namePx}px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${s.name}${s.locked ? " [定]" : ""}</div>
+          <div style="width:${innerW}px; font-size:${pricePx}px; font-weight:900; line-height:1.05; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${q.price}</div>
+          <div style="width:${innerW}px; font-size:${badgePx}px; font-weight:900; background:${badgeBg}; color:${badgeFg}; border:${scaleBySize(2)}px solid ${badgeBc}; border-radius:${scaleBySize(5)}px; padding:${scaleBySize(isDense ? 3 : 5)}px ${scaleBySize(4)}px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${badgeTxt}</div>
+          <div style="width:${innerW}px; font-size:${metaPx}px; font-weight:600; color:#333; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${metaTxt}</div>
+        </div>`;
+      } else {
+        const pad = scaleBySize(compact ? 7 : 12);
+        const innerW = Math.max(40, cardW - pad * 2);
+        const bw = scaleBySize(compact ? 2 : 3);
+        const rad = scaleBySize(compact ? 7 : 10);
+        const namePx = getFacePx(compact ? 17 : 23, p);
+        const metaPx = getFacePx(compact ? 12 : 15, p);
+        const pricePx = getFacePx(compact ? 26 : 42, p);
+        const badgePx = getFacePx(compact ? 14 : 22, p);
+        const bPad = scaleBySize(compact ? 3 : 6);
+        const estUsedH = Math.round(namePx * 1.3 + pricePx * 1.25 + scaleBySize(compact ? 12 : 18));
+        const chartH = Math.max(scaleBySize(compact ? 54 : 110), cardH - pad * 2 - bw * 2 - estUsedH);
+        const metaTxt = q.isPlaceholder ? "昨-- 高-- 低--" : `昨${q.prev.toFixed(1)} 高${q.high.toFixed(1)} 低${q.low.toFixed(1)}`;
+
+        bodyHtml += `<div class="k-stock-card" style="width:${cardW}px; height:${cardH}px; padding:${pad}px; border:${bw}px solid #000; border-radius:${rad}px; margin-right:${mr}px;">
+          <div style="display:flex; justify-content:space-between; align-items:baseline; width:${innerW}px; gap:8px;">
+            <span style="font-size:${namePx}px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${s.name}${s.locked ? " [定]" : ""}</span>
+            <span style="font-size:${metaPx}px; font-weight:900; white-space:nowrap;">${metaTxt}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; width:${innerW}px; margin:${scaleBySize(2)}px 0; gap:8px;">
+            <span style="font-size:${pricePx}px; font-weight:900; line-height:1.08;">${q.price}</span>
+            <span style="font-size:${badgePx}px; font-weight:900; padding:${bPad}px; border:${scaleBySize(2)}px solid #000; background:${badgeBg}; color:${badgeFg}; white-space:nowrap;">${arrow} ${q.change}</span>
+          </div>
+          <canvas id="cv-${i}" style="width:${innerW}px; height:${chartH}px;"></canvas>
+        </div>`;
+        chartJobs.push({ i, q, w: innerW, h: chartH });
+      }
     }
-  });
-  html += `</div>${note ? `<div class="stock-hint">${note}</div>` : ""}</div>`;
-  root.innerHTML = html;
+    bodyHtml += `</div>`;
+  }
+  if (note) {
+    bodyHtml += `<div class="k-stock-footer" style="width:${gridW}px; height:${footerH}px; font-size:${footerFontPx}px;">${note}</div>`;
+  }
+  bodyHtml += `</div>`;
+  root.innerHTML = `<div style="width:${K_SW}px; height:${K_SH}px; padding:${padY}px ${padX}px; display:flex; flex-direction:column; align-items:center; background:#fff;">${bodyHtml}</div>`;
   if (showChart) {
-    requestAnimationFrame(() => quotes.forEach((q, i) => drawChart(document.getElementById(`cv-${i}`), q, isCompact)));
+    requestAnimationFrame(() => chartJobs.forEach(j => drawChart(document.getElementById(`cv-${j.i}`), j.q, compact, j.w, j.h)));
   }
 }
 
@@ -1432,386 +1874,44 @@ async function renderStockView(root, forcePaint = true) {
     return parts.join(" | ");
   };
 
-  if (forcePaint) {
-    paintStockCards(root, stocks, quotes, buildNote(quotes, stocks.length));
-  }
+  if (forcePaint) paintStockViewHtml(root, p, stocks, quotes, buildNote(quotes, stocks.length));
 
   let pending = stocks.length;
   let completedAny = false;
-
-  // 第一檔先跑以鎖定最快代理，其餘分批並行，且「每抓完 1 檔立刻刷新該畫面」不互等
   const runOne = async (idx) => {
     let q = quotes[idx];
-    try {
-      q = await fetchQuoteFast(stocks[idx].code, showChart);
-    } catch (e) {
-      appendWebLog("ERROR", `runOne ${stocks[idx].code}: ${e && e.message ? e.message : e}`);
-    }
+    try { q = await fetchQuoteFast(stocks[idx].code, showChart); }
+    catch (e) { appendWebLog("ERROR", `runOne ${stocks[idx].code}: ${e && e.message ? e.message : e}`); }
     pending--;
     if (currentView !== "stock" || token !== activeStockRenderToken) return;
     quotes[idx] = q;
     completedAny = true;
-    paintStockCards(root, stocks, quotes, buildNote(quotes, pending));
+    paintStockViewHtml(root, p, stocks, quotes, buildNote(quotes, pending));
   };
 
   if (stocks.length > 0) {
     await runOne(0);
-    const restIndices = [];
-    for (let i = 1; i < stocks.length; i++) restIndices.push(i);
-    const batchSize = 4;
-    for (let b = 0; b < restIndices.length; b += batchSize) {
+    const rest = [];
+    for (let i = 1; i < stocks.length; i++) rest.push(i);
+    for (let b = 0; b < rest.length; b += 4) {
       if (currentView !== "stock" || token !== activeStockRenderToken) return;
-      await Promise.all(restIndices.slice(b, b + batchSize).map(idx => runOne(idx)));
+      await Promise.all(rest.slice(b, b + 4).map(idx => runOne(idx)));
     }
   }
-
   if (currentView === "stock" && token === activeStockRenderToken && completedAny) {
     lastStockSig = `${p.stock_layout}:${showChart}:` + quotes.map(q => `${q.price}:${q.change}:${(q.series || []).length}`).join("|");
   }
 }
 
-/* ================= 擴大月份區間計算 + 類小米大時鐘實測撐滿排版 ================= */
-function getCurrentMonthSpanList() {
-  const p = getPrefs();
-  const now = new Date();
-  const layout = p.cal_layout || "months_6";
-  const baseY = yearView || now.getFullYear();
-  const baseM = (yearView && yearView !== now.getFullYear()) ? 1 : (now.getMonth() + 1);
-  if (layout === "year_12") {
-    const out = [];
-    for (let m = 1; m <= 12; m++) out.push({ y: baseY, m, showYear: false });
-    return out;
-  }
-  const count = layout === "months_9" ? 9 : (layout === "months_3" ? 3 : 6);
-  const rangeMode = p.cal_range_mode || "relative";
-  let startY = baseY, startM = baseM;
-  if (rangeMode === "fixed") {
-    startM = Math.max(1, Math.min(12, Number(p.cal_fixed_start_month) || 1));
-    startY = baseY;
-  } else {
-    const off = Number(p.cal_start_offset);
-    const offset = Number.isFinite(off) ? off : -2;
-    [startY, startM] = shiftMonth(baseY, baseM, offset);
-  }
-  const list = [];
-  let prevYear = null;
-  for (let i = 0; i < count; i++) {
-    const [y, m] = shiftMonth(startY, startM, i);
-    const showYear = (i === 0) || (y !== prevYear);
-    list.push({ y, m, showYear });
-    prevYear = y;
-  }
-  return list;
-}
-
-function describeCurrentMonthRange() {
-  const list = getCurrentMonthSpanList();
-  if (!list.length) return "";
-  const a = list[0], b = list[list.length - 1];
-  return `${a.y}/${String(a.m).padStart(2,"0")}～${b.y}/${String(b.m).padStart(2,"0")}`;
-}
-
-function formatOffsetLabel(p) {
-  if ((p.cal_range_mode || "relative") === "fixed") {
-    return `固定 ${p.cal_fixed_start_month || 1}月起`;
-  }
-  const off = Number.isFinite(Number(p.cal_start_offset)) ? Number(p.cal_start_offset) : -2;
-  if (off === 0) return "當月起算";
-  if (off < 0) return `前 ${Math.abs(off)} 月起`;
-  return `後 ${off} 月起`;
-}
-
-function formatYOffsetLabel(val) {
-  const v = Number(val) || 0;
-  if (v <= -35) return `最靠上 (${v}%)`;
-  if (v <= -10) return `偏上 (${v}%)`;
-  if (v < 10) return `置中 (${v}%)`;
-  if (v < 35) return `偏下 (+${v}%)`;
-  return `最靠下 (+${v}%)`;
-}
-
-function renderMonthBlocksHtml(months, isFullYear) {
-  const p = getPrefs();
-  const now = new Date();
-  const curY = now.getFullYear(), curM = now.getMonth() + 1, today = now.getDate();
-  const wkLabels = p.wd_style === "en" ? ["S","M","T","W","T","F","S"] : ["日","一","二","三","四","五","六"];
-  const showWk = isFullYear ? Boolean(p.year_wd_header) : (p.year_wd_header !== false);
-
-  return months.map(item => {
-    const { y, m, showYear } = item;
-    ensureYearHolidays(y);
-    const isCurM = (y === curY && m === curM);
-    const firstWday = new Date(y, m - 1, 1).getDay();
-    const dim = new Date(y, m, 0).getDate();
-    const titleTxt = showYear ? `${y} ${m}月` : `${m}月`;
-    let h = `<div class="m-block" onclick="event.stopPropagation(); openThreeMonth(${y}, ${m})">
-      <div class="m-title ${isCurM ? "cur" : ""} ${isFullYear ? "plain" : ""}">${titleTxt}</div>`;
-    if (showWk) h += `<div class="yr-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
-    h += `<div class="d-grid">`;
-    for (let slot = 0; slot < 42; slot++) {
-      const d = slot - firstWday + 1;
-      const valid = d >= 1 && d <= dim;
-      const isToday = isCurM && valid && d === today;
-      const isWknd = (slot % 7 === 0) || (slot % 7 === 6);
-      let cls = "d-cell";
-      if (valid) {
-        const info = getDayHolidayInfo(y, m, d, isWknd);
-        if (isToday) cls += " today";
-        else if (info.isRest) cls += " rest" + (info.hName ? " holiday" : "");
-      }
-      h += `<div class="${cls}">${valid ? d : ""}</div>`;
-    }
-    h += `</div></div>`;
-    return h;
-  }).join("");
-}
-
-function buildClockPanelHtml(styleExpr) {
-  const p = getPrefs();
-  const now = new Date();
-  const wdays = ["日", "一", "二", "三", "四", "五", "六"];
-  const clk = formatClockMain(now, p.clock_24h !== false);
-  const dateStr = `${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")} 週${wdays[now.getDay()]}`;
-  const wxStr = navigator.onLine ? (weatherCache.text || "") : "離線";
-  const subSz = Math.round((p.clock_sub_size || 18) * ((p.text_scale || 100) / 100));
-
-  let corners = "";
-  if (p.clock_date_pos && p.clock_date_pos !== "off") {
-    corners += `<div id="clk-date" class="clock-corner pos-${p.clock_date_pos}" style="font-size:${subSz}px;">${dateStr}</div>`;
-  }
-  if (p.clock_wx_pos && p.clock_wx_pos !== "off" && wxStr) {
-    corners += `<div id="clk-wx" class="clock-corner pos-${p.clock_wx_pos}" style="font-size:${subSz}px;">${wxStr}</div>`;
-  }
-  const trackCls = (p.clock_tight === false) ? "normal-track" : "";
-  return `<div class="clock-panel" id="clock-panel" style="${styleExpr}" onclick="openSettings('quick')" title="點擊開啟快速面板">
-    ${corners}
-    <div class="clock-digits-wrap" id="clk-wrap">
-      <div class="clock-digits ${trackCls}" id="clk-digits">
-        <span class="clk-num" id="clk-hh">${clk.hh}</span>
-        <span class="clk-colon" id="clk-colon" aria-hidden="true"><span class="clk-dot"></span><span class="clk-dot"></span></span>
-        <span class="clk-row"><span class="clk-num" id="clk-mm">${clk.mm}</span>${clk.suffix ? `<span class="clock-ampm" id="clk-ampm">${clk.suffix}</span>` : ""}</span>
-      </div>
-    </div>
-  </div>`;
-}
-
-// 精準實測字寬與字高 + 自動橫排/直排超大切換 + 幾何置中冒號雙點
-function fitClockDigits() {
-  const panel = document.getElementById("clock-panel");
-  const wrap = document.getElementById("clk-wrap");
-  const digits = document.getElementById("clk-digits");
-  const colon = document.getElementById("clk-colon");
-  if (!panel || !wrap || !digits) return;
-  const p = getPrefs();
-  const rect = panel.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-
-  const isOverlayTop = (p.top_bar_overlay !== false) && (p.clock_pos === "top");
-  const hasTopCorner = ["tl","tr","tc"].includes(p.clock_date_pos) || ["tl","tr","tc"].includes(p.clock_wx_pos);
-  const hasBotCorner = ["bl","br","bc"].includes(p.clock_date_pos) || ["bl","br","bc"].includes(p.clock_wx_pos);
-  const subSz = Math.round((p.clock_sub_size || 18) * ((p.text_scale || 100) / 100));
-
-  const yOff = Number.isFinite(Number(p.clock_y_offset)) ? Number(p.clock_y_offset) : -15;
-  const norm = Math.max(0, Math.min(1, (yOff + 50) / 100));
-  let topSafe = hasTopCorner ? (subSz + 6) : 2;
-  let sidePad = 8;
-  if (isOverlayTop && !hasTopCorner) {
-    if (norm < 0.12) sidePad = 108;
-    else if (norm < 0.30) topSafe = Math.max(topSafe, 36);
-  }
-  const botSafe = hasBotCorner ? (subSz + 6) : 2;
-  const availH = Math.max(24, rect.height - topSafe - botSafe);
-  const availW = Math.max(80, rect.width - sidePad);
-
-  // 預設一律「左右橫排」；只有使用者主動切「上下直排」才變上下
-  const isStacked = (p.clock_style === "stacked");
-  digits.classList.toggle("stacked", isStacked);
-
-  const colonYVal = Number.isFinite(Number(p.clock_colon_y)) ? Number(p.clock_colon_y) : 0;
-  const applyColonSize = (px) => {
-    if (!colon || isStacked) return;
-    const tight = (p.clock_tight !== false);
-    const cw = Math.max(8, Math.round(px * (tight ? 0.22 : 0.30)));
-    const dot = Math.max(4, Math.round(px * 0.125));
-    const gap = Math.max(dot + 2, Math.round(px * 0.19));
-    colon.style.width = `${cw}px`;
-    colon.style.gap = `${gap}px`;
-    // 基準自動補償字型下方 descender 留白 (-0.055)，加上使用者自訂微調 (每格 1% = ~1~1.5px)
-    const offsetPx = Math.round(px * (-0.055 + colonYVal * 0.01));
-    colon.style.transform = `translateY(${offsetPx}px)`;
-    colon.querySelectorAll(".clk-dot").forEach(d => {
-      d.style.width = `${dot}px`;
-      d.style.height = `${dot}px`;
-    });
-  };
-
-  digits.style.fontSize = "100px";
-  applyColonSize(100);
-  const mRect = digits.getBoundingClientRect();
-  if (!mRect.width || !mRect.height) return;
-
-  const maxByW = 100 * ((availW * 0.96) / mRect.width);
-  const maxByH = 100 * ((availH * 0.96) / mRect.height);
-  const fullPx = Math.min(maxByW, maxByH);
-
-  const fillPct = Math.max(40, Math.min(110, Number(p.clock_fill_pct) || 100));
-  let finalPx = Math.max(20, Math.floor(fullPx * (fillPct / 100)));
-  digits.style.fontSize = `${finalPx}px`;
-  applyColonSize(finalPx);
-
-  let fRect = digits.getBoundingClientRect();
-  if (fRect.width > availW || fRect.height > availH) {
-    const fixR = Math.min(availW / Math.max(1, fRect.width), availH / Math.max(1, fRect.height)) * 0.98;
-    finalPx = Math.max(18, Math.floor(finalPx * fixR));
-    digits.style.fontSize = `${finalPx}px`;
-    applyColonSize(finalPx);
-    fRect = digits.getBoundingClientRect();
-  }
-
-  const freeY = Math.max(0, availH - fRect.height);
-  wrap.style.top = `${Math.round(topSafe + freeY * norm)}px`;
-}
-
-function getEffectiveClockPct(mCount) {
-  const p = getPrefs();
-  const custom = Number(p.clock_height_pct) || 0;
-  if (custom > 0) return Math.max(15, Math.min(75, custom));
-  // 左右橫排自然比例：9月=26%、半年=42%、3月=60%
-  if (mCount === 9) return 26;
-  if (mCount === 6) return 42;
-  return 60;
-}
-
-function renderYearOrComboView(root) {
-  const p = getPrefs();
-  const now = new Date();
-  const layout = p.cal_layout || "months_6";
-  lastRenderedDateKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
-  const months = getCurrentMonthSpanList();
-
-  if (layout === "year_12") {
-    root.innerHTML = `<div class="cal-section" style="flex:1; grid-template-rows:repeat(4,1fr);" onclick="idleSeconds=0; navAwaySeconds=0">${renderMonthBlocksHtml(months, true)}</div>`;
-    return;
-  }
-
-  const mCount = months.length; // 9, 6, or 3
-  const calRows = mCount / 3;
-  const clkPct = getEffectiveClockPct(mCount);
-  const calPct = 100 - clkPct;
-  const pos = p.clock_pos || "top";
-  const divHtml = (p.clock_divider !== false) ? `<div class="clock-divider"></div>` : "";
-  const clockHtml = buildClockPanelHtml(`flex: ${clkPct} 1 0%;`);
-
-  let inner = "";
-  if (pos === "top") {
-    inner = `${clockHtml}${divHtml}<div class="cal-section" style="flex:${calPct} 1 0%; grid-template-rows:repeat(${calRows},1fr);">${renderMonthBlocksHtml(months, false)}</div>`;
-  } else if (pos === "bottom") {
-    inner = `<div class="cal-section" style="flex:${calPct} 1 0%; grid-template-rows:repeat(${calRows},1fr);">${renderMonthBlocksHtml(months, false)}</div>${divHtml}${clockHtml}`;
-  } else {
-    if (mCount === 6) {
-      const halfCal = calPct / 2;
-      inner = `<div class="cal-section" style="flex:${halfCal} 1 0%; grid-template-rows:1fr;">${renderMonthBlocksHtml(months.slice(0,3), false)}</div>
-        ${divHtml}${clockHtml}${divHtml}
-        <div class="cal-section" style="flex:${halfCal} 1 0%; grid-template-rows:1fr;">${renderMonthBlocksHtml(months.slice(3,6), false)}</div>`;
-    } else if (mCount === 9) {
-      const topCal = calPct / 3, botCal = (calPct * 2) / 3;
-      inner = `<div class="cal-section" style="flex:${topCal} 1 0%; grid-template-rows:1fr;">${renderMonthBlocksHtml(months.slice(0,3), false)}</div>
-        ${divHtml}${clockHtml}${divHtml}
-        <div class="cal-section" style="flex:${botCal} 1 0%; grid-template-rows:repeat(2,1fr);">${renderMonthBlocksHtml(months.slice(3,9), false)}</div>`;
-    } else {
-      inner = `<div style="flex:8 1 0%;"></div>${clockHtml}${divHtml}<div class="cal-section" style="flex:${calPct} 1 0%; grid-template-rows:1fr;">${renderMonthBlocksHtml(months, false)}</div>`;
-    }
-  }
-  root.innerHTML = `<div class="combo-wrap" onclick="idleSeconds=0; navAwaySeconds=0">${inner}</div>`;
-  requestAnimationFrame(fitClockDigits);
-}
-
-function renderThreeMonthView(root) {
-  const p = getPrefs();
-  const now = new Date();
-  const wkLabels = p.wd_style === "en" ? ["S","M","T","W","T","F","S"] : ["日","一","二","三","四","五","六"];
-  let html = `<div class="three-wrap" onclick="goYear()">`;
-  [-1, 0, 1].forEach(delta => {
-    const [y, m] = shiftMonth(focusYear, focusMonth, delta);
-    ensureYearHolidays(y);
-    const isFocus = delta === 0, isCurYM = (now.getFullYear() === y && now.getMonth() + 1 === m);
-    const firstWday = new Date(y, m - 1, 1).getDay(), dim = new Date(y, m, 0).getDate();
-    const summary = buildMonthHolidaySummary(y, m, dim);
-    html += `<div class="tm-card ${isFocus ? "focus" : ""}"><div class="tm-title">${y} 年 ${String(m).padStart(2,"0")} 月${summary}</div>`;
-    if (p.show_wd_header !== false) html += `<div class="tm-wk">${wkLabels.map(w => `<div>${w}</div>`).join("")}</div>`;
-    html += `<div class="tm-days">`;
-    for (let slot = 0; slot < 42; slot++) {
-      const d = slot - firstWday + 1, valid = d >= 1 && d <= dim;
-      const isToday = isCurYM && valid && d === now.getDate(), isWknd = (slot % 7 === 0) || (slot % 7 === 6);
-      let cls = "tm-day";
-      if (valid) {
-        const info = getDayHolidayInfo(y, m, d, isWknd);
-        if (isToday) cls += " today"; else if (info.isRest) cls += " rest" + (info.hName ? " holiday" : "");
-      }
-      html += `<div class="${cls}">${valid ? d : ""}</div>`;
-    }
-    html += `</div></div>`;
-  });
-  html += `</div>`;
-  root.innerHTML = html;
-}
-
-/* ================= 頂部列與整分 :00 只刷時鐘 ================= */
-function buildTopCenterText() {
-  const p = getPrefs();
-  const now = new Date();
-  const wdays = ["日", "一", "二", "三", "四", "五", "六"];
-  if (currentView === "year" && (p.cal_layout || "months_6") !== "year_12") {
-    return (yearView && yearView !== now.getFullYear()) ? `【${yearView}年】` : "";
-  }
-  const dtParts = [];
-  if (currentView === "year" && yearView && yearView !== now.getFullYear()) dtParts.push(`【${yearView}年】`);
-  let dChunk = "";
-  if (p.top_show_date !== false) dChunk += `${String(now.getMonth() + 1).padStart(2,"0")}/${String(now.getDate()).padStart(2,"0")}`;
-  if (p.top_show_wday !== false) dChunk += `(${wdays[now.getDay()]})`;
-  if (dChunk) dtParts.push(dChunk);
-  if (p.top_show_time !== false) dtParts.push(formatTime12(now));
-  const leftTxt = dtParts.join(" ");
-  const wxTxt = navigator.onLine ? (weatherCache.text || "") : "離線";
-  return (leftTxt && wxTxt) ? `${leftTxt} | ${wxTxt}` : (leftTxt || wxTxt || "·");
-}
-
-function renderTopBar() {
-  const p = getPrefs();
-  const barEl = document.getElementById("top-bar");
-  const isComboClockTop = (currentView === "year") && (p.cal_layout !== "year_12") && (p.clock_pos === "top");
-  const useOverlay = isComboClockTop && (p.top_bar_overlay !== false);
-  barEl.classList.toggle("overlay", useOverlay);
-
-  const showLeft = p.top_show_left !== false;
-  const showBat = p.top_show_battery !== false;
-  const showRightBtn = (currentView === "three") ? showLeft : (p.top_show_exit === true);
-  const trueCenter = (p.top_align !== "fill_center");
-  const leftLbl = currentView === "stock" ? "日曆" : "看盤";
-  const rightLbl = currentView === "three" ? "返回" : "設定";
-
-  let leftHtml = showLeft ? `<button class="nav-btn" onclick="handleLeftBtn()">${leftLbl}</button>`
-    : (trueCenter && (showRightBtn || showBat) ? `<div class="nav-spacer"></div>` : "");
-  let rightHtml = "";
-  if (showRightBtn) rightHtml = `<button class="nav-btn" onclick="handleRightBtn()">${rightLbl}</button>`;
-  else if (showBat) rightHtml = `<div class="bat-badge" onclick="openSettings('quick')" title="模擬電量（Kindle 讀實機電量）">62%</div>`;
-  else if (trueCenter && showLeft) rightHtml = `<div class="nav-spacer"></div>`;
-
-  const centerTxt = buildTopCenterText();
-  barEl.innerHTML =
-    `${leftHtml}<div id="top-center-el" class="top-center" onclick="openSettings('quick')" title="點擊開啟快速設定">${centerTxt || "&nbsp;"}</div>${rightHtml}`;
-}
-
+/* ================= 整分 :00 局部更新與主渲染 ================= */
 function updateClockPartial(animate = true) {
   const p = getPrefs();
   const now = new Date();
   const todayKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
-  if (currentView === "year" && lastRenderedDateKey && lastRenderedDateKey !== todayKey) {
-    render(); return;
-  }
+  if (currentView === "year" && lastRenderedDateKey && lastRenderedDateKey !== todayKey) { render(); return; }
   const topCenter = document.getElementById("top-center-el");
   if (topCenter) {
-    const newTop = buildTopCenterText() || "\u00A0";
+    const newTop = computeTopCenterText(p) || "\u00A0";
     if (topCenter.textContent !== newTop) {
       topCenter.textContent = newTop;
       if (animate) flashPartialEl(topCenter);
@@ -1823,8 +1923,7 @@ function updateClockPartial(animate = true) {
   if (clkDigits && clkHh && clkMm) {
     const clk = formatClockMain(now, p.clock_24h !== false);
     const clkAm = document.getElementById("clk-ampm");
-    const changed = (clkHh.textContent !== clk.hh) || (clkMm.textContent !== clk.mm) || ((clkAm ? clkAm.textContent : "") !== clk.suffix);
-    if (changed) {
+    if (clkHh.textContent !== clk.hh || clkMm.textContent !== clk.mm || (clkAm ? clkAm.textContent : "") !== clk.suffix) {
       clkHh.textContent = clk.hh;
       clkMm.textContent = clk.mm;
       if (clkAm) clkAm.textContent = clk.suffix;
@@ -1840,122 +1939,396 @@ function scheduleExactMinuteTick() {
   if (minuteTimer) clearTimeout(minuteTimer);
   const msToNextMin = 60000 - (Date.now() % 60000) + 40;
   minuteTimer = setTimeout(() => {
-    appendWebLog("TRACE", "exact :00 minute tick (partial clock update)");
-    if (!isAnyModalOpen()) updateClockPartial(true);
+    appendWebLog("TRACE", "exact :00 minute tick");
+    if (!isAnySubModalOpen()) updateClockPartial(true);
     scheduleExactMinuteTick();
   }, msToNextMin);
 }
 
 function render() {
+  const p = getPrefs();
   if (!navigator.onLine && currentView === "stock") currentView = "year";
-  applyVisualPrefs();
-  renderTopBar();
-  const root = document.getElementById("view-root");
-  if (currentView === "three") renderThreeMonthView(root);
+  document.body.classList.toggle("dock-hidden", Boolean(SIM_UI.dockHidden));
+  const stage = document.getElementById("kindle-stage");
+  stage.classList.toggle("eink-on", SIM_UI.eink !== false);
+  stage.style.fontFamily = getFontCss(p.font_face);
+  updateStageScale();
+
+  const root = document.getElementById("k-root");
+  if (currentView === "three") renderThreeMonthView(root, p);
   else if (currentView === "stock") renderStockView(root, true);
-  else renderYearOrComboView(root);
-  renderPcDock();
+  else renderYearOrComboView(root, p);
+
+  renderSettingsPanels();
 }
 
-/* ================= 調整輔助函式（步進器：上移/下移/撐滿/區間） ================= */
-function stepNum(key, delta, minV, maxV, fallbackV) {
-  const p = getPrefs();
-  const cur = Number.isFinite(Number(p[key])) ? Number(p[key]) : fallbackV;
-  const next = Math.max(minV, Math.min(maxV, cur + delta));
-  setPrefAndRefresh(key, next, false);
-}
-function stepHeightPct(delta) {
-  const p = getPrefs();
-  const mCount = p.cal_layout === "months_9" ? 9 : (p.cal_layout === "months_3" ? 3 : 6);
-  const cur = (Number(p.clock_height_pct) || 0) > 0 ? Number(p.clock_height_pct) : getEffectiveClockPct(mCount);
-  const next = Math.max(15, Math.min(75, cur + delta));
-  setPrefAndRefresh("clock_height_pct", next, false);
-}
-function selectCalLayout(lay) {
-  setOverride("cal_layout", lay);
-  setOverride("clock_height_pct", 0); // 切版面時自動重置區高，套用該版面最佳自然比例
-  currentView = "year";
-  manualOverride = true;
-  applyVisualPrefs();
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
-  render();
-  armSettingsAutoClose();
-}
-function selectStockLayout(lay) {
-  lastStockSig = "";
-  setOverride("stock_layout", lay);
-  if (navigator.onLine) { currentView = "stock"; manualOverride = true; }
-  applyVisualPrefs();
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
-  render();
-  scheduleStockTimer();
-  armSettingsAutoClose();
-}
-function stepMonthStart(delta) {
-  const p = getPrefs();
-  if ((p.cal_range_mode || "relative") === "fixed") {
-    let m = (Number(p.cal_fixed_start_month) || 1) + delta;
-    if (m < 1) m = 12;
-    if (m > 12) m = 1;
-    setPrefAndRefresh("cal_fixed_start_month", m, false);
-  } else {
-    const cur = Number.isFinite(Number(p.cal_start_offset)) ? Number(p.cal_start_offset) : -2;
-    const next = Math.max(-11, Math.min(6, cur + delta));
-    setPrefAndRefresh("cal_start_offset", next, false);
-  }
-}
-
-/* ================= 雙層設定面板 + 電腦側邊即時調校欄 ================= */
-let settingsMode = "quick";
-let activeTab = 2;
-
-function armSettingsAutoClose() {
-  if (settingsAutoCloseTimer) { clearTimeout(settingsAutoCloseTimer); settingsAutoCloseTimer = null; }
-  const sec = Number(getPrefs().settings_auto_close_sec) || 0;
-  if (sec > 0) {
-    settingsAutoCloseTimer = setTimeout(() => {
-      if (document.getElementById("settings-mask").classList.contains("show")) closeSettings(true);
-    }, sec * 1000);
-  }
-}
-function openSettings(mode = "quick") {
-  settingsMode = mode;
-  document.getElementById("settings-mask").classList.add("show");
-  renderSettingsDialog();
-  armSettingsAutoClose();
-}
-function closeSettings(applyFull = true) {
-  if (settingsAutoCloseTimer) { clearTimeout(settingsAutoCloseTimer); settingsAutoCloseTimer = null; }
-  document.getElementById("settings-mask").classList.remove("show");
-  if (applyFull) { flashScreen(); render(); scheduleStockTimer(); }
-}
-function switchTab(n) { activeTab = n; renderSettingsDialog(); armSettingsAutoClose(); }
-function setPrefAndRefresh(key, val, reFetch = false) {
+/* ================= 設定修改動作（與 app.lua 邏輯完全對齊） ================= */
+function setPref(key, val, needFetch = false) {
   setOverride(key, val);
   if (["wx_temp_mode","wx_show_sky","wx_show_humidity","wx_show_rain","top_show_loc"].includes(key)) {
     weatherCache.fetchedAt = 0; getWeatherText(true);
   }
-  applyVisualPrefs();
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
+  if (needFetch) { lastStockSig = ""; scheduleStockTimer(); }
   render();
-  if (reFetch) scheduleStockTimer();
-  armSettingsAutoClose();
 }
-function cycleVal(key, list, reFetch = false) {
+function cycPref(key, needFetch = false, extra = null) {
   const p = getPrefs();
-  const next = list[(list.indexOf(p[key]) + 1) % list.length];
-  setPrefAndRefresh(key, next, reFetch);
+  const list = OPTS[key];
+  if (!list) return;
+  const idx = list.indexOf(p[key]);
+  const next = list[(idx + 1) % list.length];
+  setOverride(key, next);
+  if (extra === "reset_clk_h") { setOverride("clock_height_pct", 0); currentView = "year"; manualOverride = true; }
+  if (extra === "fl_toast") showToast(`Kindle 背光亮度：${next}（已寫入設定）`);
+  if (["wx_temp_mode","wx_show_sky","wx_show_humidity","wx_show_rain","top_show_loc"].includes(key)) {
+    weatherCache.fetchedAt = 0; getWeatherText(true);
+  }
+  if (key === "stock_layout" || key === "stock_show_chart") {
+    lastStockSig = "";
+    if (navigator.onLine) { currentView = "stock"; manualOverride = true; }
+  }
+  if (needFetch) scheduleStockTimer();
+  render();
 }
-function toggleBool(key) {
+function togPref(key) {
   const p = getPrefs();
-  setPrefAndRefresh(key, !(p[key] !== false), false);
+  setPref(key, !(p[key] !== false), false);
+}
+function selectCalLayout(lay) {
+  setOverride("cal_layout", lay);
+  setOverride("clock_height_pct", 0);
+  currentView = "year"; manualOverride = true;
+  render();
+}
+function stepPref(key, delta, minV, maxV, fb) {
+  const p = getPrefs();
+  const cur = Number.isFinite(Number(p[key])) ? Number(p[key]) : fb;
+  setPref(key, Math.max(minV, Math.min(maxV, cur + delta)), false);
+}
+function stepHeightPct(delta) {
+  const p = getPrefs();
+  const mCount = p.cal_layout === "months_9" ? 9 : (p.cal_layout === "months_3" ? 3 : 6);
+  const base = (Number(p.clock_height_pct) || 0) > 0 ? Number(p.clock_height_pct) : getAutoClockPct(mCount);
+  setPref("clock_height_pct", Math.max(15, Math.min(75, base + delta)), false);
+}
+function stepMonthStart(delta) {
+  const p = getPrefs();
+  if (p.cal_range_mode === "fixed") {
+    let m = (Number(p.cal_fixed_start_month) || 1) + delta;
+    if (m < 1) m = 12; if (m > 12) m = 1;
+    setPref("cal_fixed_start_month", m, false);
+  } else {
+    const cur = Number.isFinite(Number(p.cal_start_offset)) ? Number(p.cal_start_offset) : -2;
+    setPref("cal_start_offset", Math.max(-11, Math.min(6, cur + delta)), false);
+  }
+}
+function toggleRangeMode() {
+  const p = getPrefs();
+  setPref("cal_range_mode", p.cal_range_mode === "fixed" ? "relative" : "fixed", false);
 }
 function quickSwitchView(v) {
-  if (document.getElementById("settings-mask").classList.contains("show")) closeSettings(false);
+  if (document.getElementById("settings-mask").classList.contains("show")) closeSettingsModal(false);
   if (v === "stock") goStock(true);
   else if (v === "three") { const n = new Date(); openThreeMonth(n.getFullYear(), n.getMonth() + 1); }
   else { manualOverride = true; goYear(); }
 }
+function switchSettingsMode(mode) { settingsMode = mode; renderSettingsPanels(); }
+function switchSettingsTab(n) { activeTab = n; renderSettingsPanels(); }
+function applyAndFlash() {
+  if (document.getElementById("settings-mask").classList.contains("show")) closeSettingsModal(false);
+  flashScreen(); render(); scheduleStockTimer();
+  showToast("已套用並模擬全刷");
+}
+function forceRefreshAll() {
+  weatherCache.fetchedAt = 0; lastStockSig = "";
+  getWeatherText(true);
+  flashScreen(); render();
+  showToast("已重新整理畫面與報價");
+}
+function forceRefreshStockNow() {
+  lastStockSig = "";
+  goStock(true);
+  showToast("正在強制刷新報價");
+}
+function resetFactoryDefaults() {
+  LOCAL_OVERRIDES = {};
+  CLOUD_CONFIG_PREFS = {};
+  try { localStorage.removeItem(OVERRIDE_KEY); } catch (e) {}
+  weatherCache.fetchedAt = 0; lastStockSig = "";
+  getWeatherText(true);
+  render();
+  showToast("已恢復 app.lua 出廠預設");
+}
+function editWebTime(key, title) {
+  const p = getPrefs(), ans = prompt(`${title} (24時制 HH:MM，例: 09:00 或 2130)`, p[key] || "09:00");
+  if (!ans) return;
+  const m = ans.replace("：", ":").trim().match(/^(\d{1,2}):?(\d{2})$/);
+  if (m) {
+    const h = parseInt(m[1], 10), mn = parseInt(m[2], 10);
+    if (h >= 0 && h <= 23 && mn >= 0 && mn <= 59) setPref(key, `${String(h).padStart(2,"0")}:${String(mn).padStart(2,"0")}`, false);
+    else showToast("時間格式錯誤，請輸入 00:00 ~ 23:59");
+  }
+}
+
+/* ================= 1:1 對應 app.lua 雙層設定介面渲染（右側欄與手機彈窗共用） ================= */
+function buildKindleSettingsHeaderHtml() {
+  const title = (settingsMode === "quick")
+    ? `快速面板 ${CFG.version}（對齊 Kindle）`
+    : `進階設定 ${CFG.version}（對齊 Kindle）`;
+  let html = `<div class="dock-title">${title}</div>`;
+  if (settingsMode === "advanced") {
+    const tabs = [[1,"頂列"],[2,"時鐘"],[3,"日曆"],[4,"看盤"],[5,"排程"],[6,"系統"]];
+    html += `<div class="tab-row-6">`;
+    tabs.forEach(([n, lbl]) => {
+      html += `<button class="dlg-btn ${activeTab === n ? "active" : ""}" onclick="switchSettingsTab(${n})">${activeTab === n ? "●" : ""}${lbl}</button>`;
+    });
+    html += `</div>`;
+  }
+  return html;
+}
+
+function buildKindleSettingsBodyHtml() {
+  const p = getPrefs();
+  const fmtCyc = (lbl, key, mapFn, needFetch = false, extra = null) => {
+    const valStr = mapFn ? mapFn(p[key]) : String(p[key]);
+    const exArg = extra ? `,'${extra}'` : "";
+    return `<button class="dlg-btn" onclick="cycPref('${key}',${needFetch ? "true" : "false"}${exArg})">${lbl}：${valStr}</button>`;
+  };
+  const fmtTog = (lbl, key) => `<button class="dlg-btn" onclick="togPref('${key}')">${lbl}：${p[key] !== false ? "開" : "關"}</button>`;
+
+  if (settingsMode === "quick") {
+    let html = `
+      <div class="btn-row-3">
+        <button class="dlg-btn ${currentView === "stock" ? "active" : ""}" onclick="quickSwitchView('stock')">切看盤</button>
+        <button class="dlg-btn ${currentView === "year" ? "active" : ""}" onclick="quickSwitchView('year')">切日曆</button>
+        <button class="dlg-btn ${currentView === "three" ? "active" : ""}" onclick="quickSwitchView('three')">放大3月</button>
+      </div>
+      <div class="btn-row-4">
+        <button class="dlg-btn ${p.cal_layout === "year_12" ? "active" : ""}" onclick="selectCalLayout('year_12')">${p.cal_layout === "year_12" ? "●" : ""}整年12月</button>
+        <button class="dlg-btn ${p.cal_layout === "months_9" ? "active" : ""}" onclick="selectCalLayout('months_9')">${p.cal_layout === "months_9" ? "●" : ""}9月+鐘</button>
+        <button class="dlg-btn ${p.cal_layout === "months_6" ? "active" : ""}" onclick="selectCalLayout('months_6')">${p.cal_layout === "months_6" ? "●" : ""}半年+鐘</button>
+        <button class="dlg-btn ${p.cal_layout === "months_3" ? "active" : ""}" onclick="selectCalLayout('months_3')">${p.cal_layout === "months_3" ? "●" : ""}3月+大鐘</button>
+      </div>`;
+    if (p.cal_layout !== "year_12") {
+      html += `<div class="btn-row-2">
+        ${fmtCyc("時鐘樣式", "clock_style", v => LABELS.clk_sty[v] || v)}
+        ${fmtCyc("時鐘位置", "clock_pos", v => LABELS.clk_pos[v] || v)}
+      </div>`;
+    }
+    html += `
+      <div class="btn-row-2">
+        ${fmtCyc("看盤格數", "stock_layout", v => LABELS.s_grid[v] || v, true)}
+        ${fmtCyc("線圖", "stock_show_chart", v => LABELS.s_chart[v] || v)}
+      </div>
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="pullCloudConfigNow()">套用雲端 config.json</button>
+        <button class="dlg-btn" onclick="forceRefreshAll()">立即刷新畫面</button>
+      </div>
+      <div class="btn-row-1">
+        <button class="dlg-btn" onclick="switchSettingsMode('advanced')">進階六分頁設定 ▸</button>
+      </div>
+      <div class="btn-row-1">
+        <button class="dlg-btn primary" onclick="applyAndFlash()">完成並套用</button>
+      </div>`;
+    return html;
+  }
+
+  // 進階六分頁（100% 對應 app.lua buildAdvancedPageRows 第 1~6 頁每一行按鈕）
+  let body = "";
+  if (activeTab === 1) {
+    body = `
+      <div class="btn-row-2">${fmtTog("頂列日期", "top_show_date")}${fmtTog("頂列星期", "top_show_wday")}</div>
+      <div class="btn-row-2">${fmtTog("頂列時間", "top_show_time")}${fmtCyc("頂列字級", "top_font_size")}</div>
+      <div class="btn-row-2">${fmtTog("左上切換鈕", "top_show_left")}${fmtTog("右上電量%", "top_show_battery")}</div>
+      <div class="btn-row-2">${fmtTog("頂列浮動省位", "top_bar_overlay")}${fmtTog("右上退出鈕", "top_show_exit")}</div>
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="openLocPicker()">地點：${(p.wx_city || "").replace(/[市縣]$/,"")} ${p.wx_dist || ""}</button>
+        ${fmtCyc("氣溫顯示", "wx_temp_mode", v => LABELS.wx_temp[v] || v)}
+      </div>
+      <div class="btn-row-2">${fmtTog("晴陰文字", "wx_show_sky")}${fmtTog("空氣濕度", "wx_show_humidity")}</div>
+      <div class="btn-row-2">${fmtTog("降雨機率", "wx_show_rain")}${fmtTog("頂列地名", "top_show_loc")}</div>`;
+  } else if (activeTab === 2) {
+    const mCount = p.cal_layout === "months_9" ? 9 : (p.cal_layout === "months_3" ? 3 : 6);
+    const autoH = getAutoClockPct(mCount);
+    const hTxt = (Number(p.clock_height_pct) || 0) > 0 ? `區高:${p.clock_height_pct}%` : `區高:自動(${autoH}%)`;
+    const yVal = Number.isFinite(Number(p.clock_y_offset)) ? Number(p.clock_y_offset) : -15;
+    const cVal = Number.isFinite(Number(p.clock_colon_y)) ? Number(p.clock_colon_y) : 0;
+    const offLbl = (p.cal_range_mode === "fixed")
+      ? `固定${p.cal_fixed_start_month || 1}月起`
+      : ((Number(p.cal_start_offset) === 0) ? "當月起算" : (Number(p.cal_start_offset) < 0 ? `前${Math.abs(Number(p.cal_start_offset))}月起` : `後${Number(p.cal_start_offset)}月起`));
+    body = `
+      <div class="btn-row-2">
+        ${fmtCyc("版面", "cal_layout", v => LABELS.layout[v] || v, false, "reset_clk_h")}
+        ${fmtCyc("時鐘樣式", "clock_style", v => LABELS.clk_sty[v] || v)}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("時鐘位置", "clock_pos", v => LABELS.clk_pos[v] || v)}
+        ${fmtTog("24小時制", "clock_24h")}
+      </div>
+      <div class="step-row-3">
+        <button class="dlg-btn" onclick="stepPref('clock_y_offset',-5,-50,50,-15)">▲上移</button>
+        <button class="dlg-btn" onclick="setPref('clock_y_offset',0)">位置:${yVal}%(歸0)</button>
+        <button class="dlg-btn" onclick="stepPref('clock_y_offset',5,-50,50,-15)">▼下移</button>
+      </div>
+      <div class="step-row-3">
+        <button class="dlg-btn" onclick="stepPref('clock_colon_y',-1,-20,20,0)">: ▲上</button>
+        <button class="dlg-btn" onclick="setPref('clock_colon_y',0)">${cVal !== 0 ? `冒號:${cVal > 0 ? "+" : ""}${cVal}` : "冒號:自動(0)"}</button>
+        <button class="dlg-btn" onclick="stepPref('clock_colon_y',1,-20,20,0)">: ▼下</button>
+      </div>
+      <div class="step-row-3">
+        <button class="dlg-btn" onclick="stepPref('clock_fill_pct',-5,40,110,100)">字級－</button>
+        <button class="dlg-btn" onclick="setPref('clock_fill_pct',100)">字級:${p.clock_fill_pct || 100}%</button>
+        <button class="dlg-btn" onclick="stepPref('clock_fill_pct',5,40,110,100)">字級＋</button>
+      </div>
+      <div class="step-row-3">
+        <button class="dlg-btn" onclick="stepHeightPct(-5)">區高－</button>
+        <button class="dlg-btn" onclick="setPref('clock_height_pct',0)">${hTxt}</button>
+        <button class="dlg-btn" onclick="stepHeightPct(5)">區高＋</button>
+      </div>
+      <div class="step-row-3">
+        <button class="dlg-btn" onclick="stepMonthStart(-1)">◀區間</button>
+        <button class="dlg-btn" onclick="toggleRangeMode()">${offLbl}</button>
+        <button class="dlg-btn" onclick="stepMonthStart(1)">區間▶</button>
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("日期角落", "clock_date_pos", v => LABELS.corner[v] || v)}
+        ${fmtCyc("天氣角落", "clock_wx_pos", v => LABELS.corner[v] || v)}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("角落字級", "clock_sub_size")}
+        ${fmtTog("分隔黑線", "clock_divider")}
+      </div>`;
+  } else if (activeTab === 3) {
+    body = `
+      <div class="btn-row-2">${fmtCyc("假日樣式", "style_mode", v => LABELS.style[v] || v)}${fmtTog("數字加粗", "cal_bold")}</div>
+      <div class="btn-row-2">
+        ${fmtCyc("週末底色", "wknd_bg_hex", v => LABELS.wknd_bg[v] || formatHexByte(v))}
+        ${fmtCyc("週末字色", "wknd_fg_hex", v => LABELS.wknd_fg[v] || formatHexByte(v))}
+      </div>
+      <div class="btn-row-2">${fmtCyc("月曆字級", "cal_font_size")}${fmtCyc("整體縮放", "text_scale", v => v + "%")}</div>
+      <div class="btn-row-2">${fmtCyc("放大主月字", "three_focus_size")}${fmtCyc("放大上下字", "three_other_size")}</div>
+      <div class="btn-row-2">${fmtTog("放大星期欄", "show_wd_header")}${fmtTog("月曆星期欄", "year_wd_header")}</div>
+      <div class="btn-row-2">
+        ${fmtCyc("星期格式", "wd_style", v => LABELS.wd[v] || v)}
+        ${fmtCyc("字型", "font_face", v => LABELS.font[v] || v)}
+      </div>`;
+  } else if (activeTab === 4) {
+    body = `
+      <div class="btn-row-2">
+        ${fmtCyc("股票格數", "stock_layout", v => LABELS.s_grid[v] || v, true)}
+        ${fmtCyc("線圖顯示", "stock_show_chart", v => LABELS.s_chart[v] || v)}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("報價更新", "stock_refresh_sec", v => LABELS.s_sec[v] || (v + "秒"), true)}
+        <button class="dlg-btn" onclick="openSlotPicker()">自訂股票代號 ▸</button>
+      </div>
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="openChartOptions()">走勢圖細項 ▸</button>
+        ${fmtTog("看盤更新時間", "stock_show_updated")}
+      </div>
+      <div class="btn-row-2">
+        ${fmtTog("看盤底部說明", "stock_show_hint")}
+        <button class="dlg-btn" onclick="forceRefreshStockNow()">立即強制刷新報價</button>
+      </div>`;
+  } else if (activeTab === 5) {
+    body = `
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="editWebTime('sched_start','主時段開始')">主時段開始：${p.sched_start || "09:00"}</button>
+        <button class="dlg-btn" onclick="editWebTime('sched_end','主時段結束')">主時段結束：${p.sched_end || "13:30"}</button>
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("排程適用日", "sched_days", v => LABELS.s_days[v] || v)}
+        ${fmtCyc("主時段顯示", "sched_mode", v => LABELS.s_mode[v] || v)}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("其他時間", "other_mode", v => LABELS.s_mode[v] || v)}
+        ${fmtCyc("閒置回排程", "idle_return_sec", v => v > 0 ? (v + "秒") : "不自動回")}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("輪替頁面", "rotate_set", v => LABELS.rot_set[v] || v)}
+        ${fmtCyc("輪替間隔", "rotate_min", v => v + "分")}
+      </div>`;
+  } else {
+    body = `
+      <div class="btn-row-2">
+        ${fmtCyc("電子紙全刷", "full_refresh_every", v => LABELS.full_rf[v] || (v + "次"))}
+        ${fmtCyc("設定收回", "settings_auto_close_sec", v => v > 0 ? (v + "秒") : "不自動關")}
+      </div>
+      <div class="btn-row-2">
+        ${fmtCyc("亮燈秒數", "fl_auto_off_sec", v => v > 0 ? (v + "秒關") : "手動")}
+        ${fmtCyc("亮燈亮度", "fl_touch_level", null, false, "fl_toast")}
+      </div>
+      <div class="btn-row-2">${fmtTog("雲端自動同步", "cloud_config_auto")}${fmtTog("實體翻頁鍵", "page_keys")}</div>
+      <div class="btn-row-2">
+        ${fmtCyc("翻頁回今天", "nav_return_sec", v => v + "秒")}
+        ${fmtCyc("天氣更新", "weather_refresh_min", v => v + "分")}
+      </div>
+      <div class="btn-row-2">
+        ${fmtTog("追蹤 Log", "touch_log")}
+        <button class="dlg-btn" onclick="resetFactoryDefaults()">恢復出廠預設</button>
+      </div>
+      <div class="btn-row-2">
+        <button class="dlg-btn" onclick="showToast('Kindle 實機將還原 app.lua.good')">一鍵回滾穩定版</button>
+        <button class="dlg-btn" onclick="showToast('Kindle 實機將退出看板回書庫')">退出看板回書庫</button>
+      </div>`;
+  }
+  body += `<div class="btn-row-2" style="margin-top:2px;">
+    <button class="dlg-btn" onclick="switchSettingsMode('quick')">◂ 返回快速面板</button>
+    <button class="dlg-btn primary" onclick="applyAndFlash()">完成並套用</button>
+  </div>`;
+  return body;
+}
+
+function renderSettingsPanels() {
+  const p = getPrefs();
+  const headHtml = buildKindleSettingsHeaderHtml();
+  const bodyHtml = buildKindleSettingsBodyHtml();
+
+  // 1. 桌面右側固定設定欄
+  const dock = document.getElementById("pc-dock");
+  if (dock) {
+    const prevScroll = dock.querySelector(".dock-body") ? dock.querySelector(".dock-body").scrollTop : 0;
+    dock.innerHTML = `
+      <div class="dock-head">${headHtml}</div>
+      <div class="dock-body">${bodyHtml}</div>
+      <div class="dock-foot">
+        <div class="sim-bar-lbl"><span>模擬器工具（匯出後即與 Kindle 同步）</span><span id="scale-badge">1072×1448 (${Math.round(currentStageScale * 100)}%)</span></div>
+        <div class="btn-row-2">
+          <button class="dlg-btn primary" onclick="openExportConfig()">匯出 config.json</button>
+          <button class="dlg-btn" onclick="openImportConfig()">匯入 config.json</button>
+        </div>
+        <div class="btn-row-3">
+          <button class="dlg-btn subtle" onclick="toggleSimEink()">電子紙:${SIM_UI.eink ? "開" : "關"}</button>
+          <button class="dlg-btn subtle" onclick="openLogViewer()">除錯 Log</button>
+          <button class="dlg-btn subtle" onclick="toggleSimDock()">隱藏側欄</button>
+        </div>
+        <div class="sec-note">app.lua:${syncStatus} | config:${cloudConfigStatus} | ${p.wx_city} ${p.wx_dist}</div>
+      </div>`;
+    const nb = dock.querySelector(".dock-body");
+    if (nb) nb.scrollTop = prevScroll;
+  }
+
+  // 2. 窄螢幕彈出設定窗（同一份 UI）
+  const mHead = document.getElementById("modal-set-head");
+  const mBody = document.getElementById("modal-set-body");
+  if (mHead && mBody) {
+    const prevM = mBody.scrollTop;
+    mHead.innerHTML = headHtml;
+    mBody.innerHTML = bodyHtml;
+    mBody.scrollTop = prevM;
+  }
+}
+
+function closeSettingsModal(applyFull = false) {
+  document.getElementById("settings-mask").classList.remove("show");
+  if (applyFull) { flashScreen(); render(); }
+}
+function toggleSimEink() { SIM_UI.eink = !SIM_UI.eink; saveSimUi(); render(); }
+function toggleSimDock() { SIM_UI.dockHidden = !SIM_UI.dockHidden; saveSimUi(); render(); }
+
+/* ================= 四組子對話框（1:1 對應 app.lua 子視窗） ================= */
+function openSlotPicker() { document.getElementById("slot-mask").classList.add("show"); renderSlotPicker(); }
+function closeSlotPicker(applyFull = false) { document.getElementById("slot-mask").classList.remove("show"); if (applyFull) applyAndFlash(); }
 function editWebSlot(idx) {
   const p = getPrefs(), cur = (p.custom_slots && p.custom_slots[idx]) || DEFAULT_SLOTS[idx] || "";
   const ans = prompt(`自訂第 ${idx + 2} 格代號 (例: 2330、0050、TSM、AAPL)`, cur);
@@ -1965,81 +2338,100 @@ function editWebSlot(idx) {
       const nextSlots = padSlots(p.custom_slots);
       nextSlots[idx] = norm.code;
       lastStockSig = "";
-      setPrefAndRefresh("custom_slots", nextSlots, true);
+      setPref("custom_slots", nextSlots, true);
       if (document.getElementById("slot-mask").classList.contains("show")) renderSlotPicker();
     }
   }
 }
-function openSlotPicker() {
-  document.getElementById("slot-mask").classList.add("show");
-  renderSlotPicker();
-}
-function closeSlotPicker() {
-  document.getElementById("slot-mask").classList.remove("show");
-}
 function renderSlotPicker() {
-  const p = getPrefs();
-  const grid = getStockGridSpec(p);
-  const slots = padSlots(p.custom_slots);
-  let html = `<div class="btn-row"><button class="dlg-btn disabled">●1: ^TWII (固定)</button>`;
+  const p = getPrefs(), grid = getStockGridSpec(p), slots = padSlots(p.custom_slots);
+  let html = `<div class="btn-row-2"><button class="dlg-btn disabled">1: ^TWII(固定)</button>`;
   for (let i = 0; i < 11; i++) {
     const active = (i + 1 < grid.total);
     const disp = String(slots[i]).replace(/\.TW$/, "");
-    html += `<button class="dlg-btn ${active ? "active" : ""}" onclick="editWebSlot(${i})">${active ? "●" : ""}${i + 2}: ${disp}</button>`;
-    if (i % 2 === 0 && i < 10) html += `</div><div class="btn-row">`;
+    html += `<button class="dlg-btn ${active ? "active" : ""}" onclick="editWebSlot(${i})">${active ? "●" : ""}${i + 2}:${disp}</button>`;
+    if (i % 2 === 0 && i < 10) html += `</div><div class="btn-row-2">`;
   }
   html += `</div>`;
   document.getElementById("slot-body").innerHTML = html;
 }
-function editWebTime(key, title) {
-  const p = getPrefs(), ans = prompt(`${title} (24時制 HH:MM，例: 09:00 或 2130)`, p[key] || "09:00");
-  if (!ans) return;
-  const m = ans.replace("：", ":").trim().match(/^(\d{1,2}):?(\d{2})$/);
-  if (m) {
-    const h = parseInt(m[1], 10), mn = parseInt(m[2], 10);
-    if (h >= 0 && h <= 23 && mn >= 0 && mn <= 59) setPrefAndRefresh(key, `${String(h).padStart(2,"0")}:${String(mn).padStart(2,"0")}`);
-  }
-}
-function resetWebOverrides() {
-  LOCAL_OVERRIDES = {};
-  try { localStorage.removeItem(OVERRIDE_KEY); } catch (e) {}
-  weatherCache.fetchedAt = 0; getWeatherText(true);
-  applyVisualPrefs();
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
-  render();
-  showToast("已重置為預設 / 雲端設定");
+
+function openChartOptions() { document.getElementById("chart-mask").classList.add("show"); renderChartOptions(); }
+function closeChartOptions(applyFull = false) { document.getElementById("chart-mask").classList.remove("show"); if (applyFull) applyAndFlash(); }
+function togChartOpt(key) { togPref(key); renderChartOptions(); }
+function cycChartHlMode() { cycPref("chart_hl_mode", false); renderChartOptions(); }
+function renderChartOptions() {
+  const p = getPrefs();
+  const cbtn = (lbl, key, onT, offT) => {
+    const on = (p[key] !== false);
+    return `<button class="dlg-btn" onclick="togChartOpt('${key}')">${lbl}：${on ? (onT || "開") : (offT || "關")}</button>`;
+  };
+  document.getElementById("chart-body").innerHTML = `
+    <div class="btn-row-2">${cbtn("時間軸","chart_full_day","全日固定","撐滿全寬")}${cbtn("平盤置中","chart_sym_y","對稱置中","緊貼高低")}</div>
+    <div class="btn-row-2">${cbtn("左側價位","chart_show_yaxis")}${cbtn("底部時間","chart_show_xaxis")}</div>
+    <div class="btn-row-2">${cbtn("背景格線","chart_show_grid")}${cbtn("高低標註","chart_show_hl")}</div>
+    <div class="btn-row-2">
+      ${cbtn("底部成交量","chart_show_vol")}
+      <button class="dlg-btn" onclick="cycChartHlMode()">高低避讓：${LABELS.hl_mode[p.chart_hl_mode || "smart"] || "智慧避讓"}</button>
+    </div>`;
 }
 
-/* ================= config.json 匯出 / 匯入與除錯 Log ================= */
+let pickerCity = null;
+function openLocPicker() { pickerCity = null; document.getElementById("loc-mask").classList.add("show"); renderLocPicker(); }
+function closeLocPicker() { document.getElementById("loc-mask").classList.remove("show"); }
+function selectDistrict(city, d) {
+  setOverride("wx_city", city); setOverride("wx_dist", d[0]); setOverride("wx_lat", d[1]); setOverride("wx_lon", d[2]);
+  weatherCache.fetchedAt = 0; closeLocPicker(); getWeatherText(true); render();
+}
+function renderLocPicker() {
+  const p = getPrefs(), titleEl = document.getElementById("loc-title"), bodyEl = document.getElementById("loc-body");
+  if (!pickerCity) {
+    titleEl.textContent = `選擇天氣縣市 (${p.wx_city} ${p.wx_dist})`;
+    let html = `<div class="btn-row-3">`;
+    TW_LOCATIONS.forEach((entry, idx) => { html += `<button class="dlg-btn ${p.wx_city === entry.city ? "active" : ""}" onclick="pickerCity=TW_LOCATIONS[${idx}]; renderLocPicker()">${p.wx_city === entry.city ? "●" : ""}${entry.city}</button>`; });
+    html += `</div><button class="dlg-btn primary" onclick="closeLocPicker()">返回設定</button>`;
+    bodyEl.innerHTML = html;
+  } else {
+    titleEl.textContent = `選擇行政區：${pickerCity.city}`;
+    let html = `<div class="btn-row-3">`;
+    pickerCity.dists.forEach((d, idx) => {
+      const cur = (p.wx_city === pickerCity.city && p.wx_dist === d[0]);
+      html += `<button class="dlg-btn ${cur ? "active" : ""}" onclick="selectDistrict('${pickerCity.city}', pickerCity.dists[${idx}])">${cur ? "●" : ""}${d[0]}</button>`;
+    });
+    html += `</div><div class="btn-row-2"><button class="dlg-btn" onclick="pickerCity=null; renderLocPicker()">換縣市</button><button class="dlg-btn primary" onclick="closeLocPicker()">返回設定</button></div>`;
+    bodyEl.innerHTML = html;
+  }
+}
+
 function openExportConfig() {
-  document.getElementById("io-title").textContent = "匯出 config.json（調好 → 上傳 GitHub）";
+  document.getElementById("io-title").textContent = "匯出 config.json（與 app.lua v1.11.4 100% 相容）";
   document.getElementById("io-text").value = JSON.stringify(buildExportConfigObject(), null, 2);
   document.getElementById("io-text").readOnly = true;
   document.getElementById("io-actions").innerHTML = `
     <button class="dlg-btn" onclick="copyIoText('已複製 config.json')">一鍵複製 JSON</button>
     <button class="dlg-btn" onclick="downloadConfigJson()">下載 config.json</button>`;
-  document.getElementById("io-sub").textContent = "複製或下載後上傳至 GitHub 倉庫根目錄 config.json，或直接截圖傳給 AI。";
+  document.getElementById("io-sub").textContent = "上傳覆蓋至 GitHub 根目錄 config.json，Kindle 5 分鐘內（或按套用雲端 config）即同步。";
   document.getElementById("io-mask").classList.add("show");
 }
 function openImportConfig() {
-  document.getElementById("io-title").textContent = "貼上 / 匯入 config.json";
+  document.getElementById("io-title").textContent = "匯入 / 拉取 config.json";
   document.getElementById("io-text").value = "";
   document.getElementById("io-text").readOnly = false;
-  document.getElementById("io-text").placeholder = "在這裡貼上 config.json 內容，按「立即套用」...";
+  document.getElementById("io-text").placeholder = "在這裡貼上 config.json 內容，按「立即套用 JSON」...";
   document.getElementById("io-actions").innerHTML = `
     <button class="dlg-btn" onclick="applyPastedConfig()">立即套用 JSON</button>
     <button class="dlg-btn" onclick="pullCloudConfigNow()">拉取 GitHub config.json</button>`;
-  document.getElementById("io-sub").textContent = "貼上我幫你寫好的 config.json 就能一鍵預覽所有設定。";
+  document.getElementById("io-sub").textContent = "可直接拉取倉庫現有 config.json，或貼上自訂 JSON 預覽。";
   document.getElementById("io-mask").classList.add("show");
 }
 function openLogViewer() {
-  document.getElementById("io-title").textContent = "輕量除錯 Log（上限 40KB）";
+  document.getElementById("io-title").textContent = "輕量除錯 Log（異常必寫入，上限 40KB）";
   document.getElementById("io-text").value = localStorage.getItem(WEB_LOG_KEY) || "(目前沒有錯誤或追蹤紀錄)";
   document.getElementById("io-text").readOnly = true;
   document.getElementById("io-actions").innerHTML = `
     <button class="dlg-btn" onclick="copyIoText('已複製 Log')">複製 Log</button>
     <button class="dlg-btn" onclick="localStorage.removeItem(WEB_LOG_KEY); openLogViewer(); showToast('已清除 Log')">清除 Log</button>`;
-  document.getElementById("io-sub").textContent = "錯誤必寫入；一般事件追蹤可在「進階 → 系統」開關。";
+  document.getElementById("io-sub").textContent = "異常錯誤必寫入；一般事件追蹤可在「進階 → 系統 → 追蹤 Log」開關。";
   document.getElementById("io-mask").classList.add("show");
 }
 function closeIoModal() { document.getElementById("io-mask").classList.remove("show"); }
@@ -2063,9 +2455,7 @@ function applyPastedConfig() {
     Object.assign(LOCAL_OVERRIDES, clean);
     localStorage.setItem(OVERRIDE_KEY, JSON.stringify(LOCAL_OVERRIDES));
     weatherCache.fetchedAt = 0; getWeatherText(true);
-    closeIoModal(); applyVisualPrefs();
-    if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
-    render();
+    closeIoModal(); render();
     showToast(`已套用 ${Object.keys(clean).length} 項設定`);
   } catch (e) {
     appendWebLog("ERROR", "import config.json failed: " + e.message);
@@ -2074,396 +2464,24 @@ function applyPastedConfig() {
 }
 async function pullCloudConfigNow() {
   const ok = await syncCloudConfigJson(true);
-  closeIoModal(); applyVisualPrefs();
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
+  closeIoModal(); weatherCache.fetchedAt = 0; await getWeatherText(true);
   render();
   showToast(ok ? "已套用雲端 config.json" : "倉庫尚無 config.json");
 }
 
-/* ================= 22 縣市快選 ================= */
-let pickerCity = null;
-function openLocPicker() { pickerCity = null; document.getElementById("loc-mask").classList.add("show"); renderLocPicker(); }
-function closeLocPicker() { document.getElementById("loc-mask").classList.remove("show"); }
-function selectDistrict(city, d) {
-  setOverride("wx_city", city); setOverride("wx_dist", d[0]); setOverride("wx_lat", d[1]); setOverride("wx_lon", d[2]);
-  weatherCache.fetchedAt = 0; closeLocPicker(); getWeatherText(true);
-  if (document.getElementById("settings-mask").classList.contains("show")) renderSettingsDialog();
-  render();
-}
-function renderLocPicker() {
-  const p = getPrefs(), titleEl = document.getElementById("loc-title"), bodyEl = document.getElementById("loc-body");
-  if (!pickerCity) {
-    titleEl.textContent = `選擇縣市 (${p.wx_city} ${p.wx_dist})`;
-    let html = `<div class="btn-row-3">`;
-    TW_LOCATIONS.forEach((entry, idx) => { html += `<button class="dlg-btn ${p.wx_city === entry.city ? "active" : ""}" onclick="pickerCity=TW_LOCATIONS[${idx}]; renderLocPicker()">${entry.city}</button>`; });
-    html += `</div><button class="dlg-btn primary" onclick="closeLocPicker()">返回</button>`;
-    bodyEl.innerHTML = html;
-  } else {
-    titleEl.textContent = `選擇行政區：${pickerCity.city}`;
-    let html = `<div class="btn-row-3">`;
-    pickerCity.dists.forEach((d, idx) => { html += `<button class="dlg-btn ${(p.wx_city === pickerCity.city && p.wx_dist === d[0]) ? "active" : ""}" onclick="selectDistrict('${pickerCity.city}', pickerCity.dists[${idx}])">${d[0]}</button>`; });
-    html += `</div><div class="btn-row"><button class="dlg-btn" onclick="pickerCity=null; renderLocPicker()">換縣市</button><button class="dlg-btn primary" onclick="closeLocPicker()">關閉</button></div>`;
-    bodyEl.innerHTML = html;
-  }
-}
-
-/* ================= 共用「快速面板」區塊（彈窗與電腦側邊欄共用同一組元件） ================= */
-const POS_NAMES = { tl: "左上", tr: "右上", tc: "上中", bl: "左下", br: "右下", bc: "下中", off: "關" };
-const POS_LIST = ["bl", "br", "tl", "tr", "tc", "bc", "off"];
-const LAYOUT_NAMES = { year_12: "整年(12月)", months_9: "9個月+時鐘", months_6: "半年(6月)+時鐘", months_3: "3個月+大時鐘" };
-const CLK_POS_NAMES = { top: "上方", middle: "中間", bottom: "下方" };
-const CLK_STYLE_NAMES = { horizontal: "左右橫排", stacked: "上下直排" };
-
-function buildQuickControlsHtml(forDock) {
-  const p = getPrefs();
-  const isClkLayout = (p.cal_layout || "months_6") !== "year_12";
-  const mCount = p.cal_layout === "months_9" ? 9 : (p.cal_layout === "months_3" ? 3 : 6);
-  const effH = getEffectiveClockPct(mCount);
-  const hLabel = (Number(p.clock_height_pct) || 0) > 0 ? `區高 ${effH}%` : `區高 自動(${effH}%)`;
-  const fillVal = Number(p.clock_fill_pct) || 100;
-  const fillLabel = fillVal === 100 ? "字級 100%(撐滿)" : `字級 ${fillVal}%`;
-  const yOff = Number.isFinite(Number(p.clock_y_offset)) ? Number(p.clock_y_offset) : -15;
-  const rangeBadge = describeCurrentMonthRange();
-
-  let html = `
-    <div class="btn-row-3">
-      <button class="dlg-btn ${currentView === "stock" ? "active" : ""}" onclick="quickSwitchView('stock')">切到看盤</button>
-      <button class="dlg-btn ${currentView === "year" ? "active" : ""}" onclick="quickSwitchView('year')">切到日曆</button>
-      <button class="dlg-btn ${currentView === "three" ? "active" : ""}" onclick="quickSwitchView('three')">放大3月</button>
-    </div>
-    <div class="sec-lbl"><span>1. 日曆版面</span><span>${rangeBadge}</span></div>
-    <div class="btn-row-4">
-      <button class="dlg-btn ${p.cal_layout === "year_12" ? "active" : ""}" onclick="selectCalLayout('year_12')">整年12月</button>
-      <button class="dlg-btn ${p.cal_layout === "months_9" ? "active" : ""}" onclick="selectCalLayout('months_9')">9月+時鐘</button>
-      <button class="dlg-btn ${p.cal_layout === "months_6" ? "active" : ""}" onclick="selectCalLayout('months_6')">半年+時鐘</button>
-      <button class="dlg-btn ${p.cal_layout === "months_3" ? "active" : ""}" onclick="selectCalLayout('months_3')">3月+大鐘</button>
-    </div>`;
-
-  if (isClkLayout) {
-    html += `
-      <div class="sec-lbl"><span>2. 月份區間（自由擴大自訂）</span><span>${p.cal_range_mode === "fixed" ? "固定起始" : "相對當月"}</span></div>
-      <div class="btn-row">
-        <button class="dlg-btn ${p.cal_range_mode !== "fixed" ? "active" : ""}" onclick="setPrefAndRefresh('cal_range_mode','relative')">相對當月偏移</button>
-        <button class="dlg-btn ${p.cal_range_mode === "fixed" ? "active" : ""}" onclick="setPrefAndRefresh('cal_range_mode','fixed')">固定從某月起</button>
-      </div>
-      <div class="step-row-4">
-        <button class="dlg-btn" onclick="stepMonthStart(-1)">◀</button>
-        <div class="dlg-pill">${formatOffsetLabel(p)}</div>
-        <button class="dlg-btn" onclick="${p.cal_range_mode === "fixed" ? "setPrefAndRefresh('cal_fixed_start_month',1)" : "setPrefAndRefresh('cal_start_offset',0)"}">${p.cal_range_mode === "fixed" ? "1月" : "當月"}</button>
-        <button class="dlg-btn" onclick="stepMonthStart(1)">▶</button>
-      </div>
-
-      <div class="sec-lbl"><span>3. 時鐘位置、縮放與冒號 : 微調</span><span>${CLK_STYLE_NAMES[p.clock_style === "stacked" ? "stacked" : "horizontal"]}</span></div>
-      <div class="btn-row">
-        <button class="dlg-btn ${p.clock_style !== "stacked" ? "active" : ""}" onclick="setPrefAndRefresh('clock_style','horizontal')">左右 09:20</button>
-        <button class="dlg-btn ${p.clock_style === "stacked" ? "active" : ""}" onclick="setPrefAndRefresh('clock_style','stacked')">上下直排</button>
-      </div>
-      <div class="btn-row-3">
-        <button class="dlg-btn ${p.clock_pos === "top" ? "active" : ""}" onclick="setPrefAndRefresh('clock_pos','top')">時鐘：上方</button>
-        <button class="dlg-btn ${p.clock_pos === "middle" ? "active" : ""}" onclick="setPrefAndRefresh('clock_pos','middle')">時鐘：中間</button>
-        <button class="dlg-btn ${p.clock_pos === "bottom" ? "active" : ""}" onclick="setPrefAndRefresh('clock_pos','bottom')">時鐘：下方</button>
-      </div>
-      <div class="step-row-4">
-        <button class="dlg-btn" onclick="stepNum('clock_y_offset',-5,-50,50,-15)">▲上</button>
-        <div class="dlg-pill">${formatYOffsetLabel(yOff)}</div>
-        <button class="dlg-btn" onclick="setPrefAndRefresh('clock_y_offset',0)">置中</button>
-        <button class="dlg-btn" onclick="stepNum('clock_y_offset',5,-50,50,-15)">▼下</button>
-      </div>
-      <div class="step-row-4">
-        <button class="dlg-btn" onclick="stepNum('clock_colon_y',-1,-20,20,0)">: ▲上</button>
-        <div class="dlg-pill">冒號 : ${(Number(p.clock_colon_y) || 0) === 0 ? "自動(0)" : ((Number(p.clock_colon_y) > 0 ? "+" : "") + Number(p.clock_colon_y))}</div>
-        <button class="dlg-btn" onclick="setPrefAndRefresh('clock_colon_y',0)">自動</button>
-        <button class="dlg-btn" onclick="stepNum('clock_colon_y',1,-20,20,0)">: ▼下</button>
-      </div>
-      <div class="step-row-4">
-        <button class="dlg-btn" onclick="stepNum('clock_fill_pct',-5,40,110,100)">－</button>
-        <div class="dlg-pill">${fillLabel}</div>
-        <button class="dlg-btn" onclick="setPrefAndRefresh('clock_fill_pct',100)">撐滿</button>
-        <button class="dlg-btn" onclick="stepNum('clock_fill_pct',5,40,110,100)">＋</button>
-      </div>
-      <div class="step-row-4">
-        <button class="dlg-btn" onclick="stepHeightPct(-5)">－</button>
-        <div class="dlg-pill">${hLabel}</div>
-        <button class="dlg-btn" onclick="setPrefAndRefresh('clock_height_pct',0)">自動</button>
-        <button class="dlg-btn" onclick="stepHeightPct(5)">＋</button>
-      </div>
-      <div class="btn-row">
-        <button class="dlg-btn" onclick="toggleBool('top_bar_overlay')">頂列省空：${p.top_bar_overlay !== false ? "浮動省位" : "標準獨立"}</button>
-        <button class="dlg-btn" onclick="toggleBool('clock_tight')">數字字距：${p.clock_tight !== false ? "緊湊加大" : "標準"}</button>
-      </div>
-      <div class="btn-row">
-        <button class="dlg-btn" onclick="cycleVal('clock_date_pos',POS_LIST)">日期角落：${POS_NAMES[p.clock_date_pos || 'bl']}</button>
-        <button class="dlg-btn" onclick="cycleVal('clock_wx_pos',POS_LIST)">天氣角落：${POS_NAMES[p.clock_wx_pos || 'br']}</button>
-      </div>`;
-  }
-
-  const chartLblMap = { auto: "自動(2/4開)", on: "全開線圖", off: "純券商報價" };
-  html += `
-    <div class="sec-lbl"><span>4. 看盤格數與券商純報價模式</span><span>${(STOCK_LAYOUT_GRID[p.stock_layout] || STOCK_LAYOUT_GRID.dual).label}</span></div>
-    <div class="btn-row-5">
-      <button class="dlg-btn ${p.stock_layout === "dual" ? "active" : ""}" onclick="selectStockLayout('dual')">2格</button>
-      <button class="dlg-btn ${p.stock_layout === "quad" ? "active" : ""}" onclick="selectStockLayout('quad')">4格</button>
-      <button class="dlg-btn ${p.stock_layout === "grid6" ? "active" : ""}" onclick="selectStockLayout('grid6')">6格</button>
-      <button class="dlg-btn ${p.stock_layout === "grid8" ? "active" : ""}" onclick="selectStockLayout('grid8')">8格</button>
-      <button class="dlg-btn ${p.stock_layout === "grid12" ? "active" : ""}" onclick="selectStockLayout('grid12')">12格</button>
-    </div>
-    <div class="btn-row">
-      <button class="dlg-btn" onclick="lastStockSig=''; cycleVal('stock_show_chart',['auto','on','off'],true)">線圖：${chartLblMap[p.stock_show_chart || 'auto']}</button>
-      <button class="dlg-btn" onclick="openSlotPicker()">自訂11檔股號 ▸</button>
-    </div>
-    <div class="sec-lbl"><span>5. config.json 同步與顯示模擬</span></div>
-    ${forDock ? `<button class="dlg-btn" onclick="openImportConfig()">匯入 / 拉取 config.json</button>` : `<div class="btn-row">
-      <button class="dlg-btn" onclick="openExportConfig()">匯出 config.json</button>
-      <button class="dlg-btn" onclick="openImportConfig()">匯入 config.json</button>
-    </div>`}
-    <div class="btn-row">
-      <button class="dlg-btn" onclick="toggleBool('sim_kindle_frame')">比例：${p.sim_kindle_frame !== false ? "Kindle 3:4" : "滿版"}</button>
-      <button class="dlg-btn" onclick="toggleBool('eink_sim')">電子紙模擬：${p.eink_sim !== false ? "開" : "關"}</button>
-    </div>`;
-
-  if (!forDock) {
-    html += `
-      <div class="btn-row">
-        <button class="dlg-btn" onclick="settingsMode='advanced'; renderSettingsDialog()">進階六分頁設定 ▸</button>
-        <button class="dlg-btn" onclick="toggleBool('sim_pc_dock')">電腦側欄：${p.sim_pc_dock !== false ? "開" : "關"}</button>
-      </div>`;
-  }
-  return html;
-}
-
-function renderPcDock() {
-  const dock = document.getElementById("pc-dock");
-  if (!dock) return;
-  const p = getPrefs();
-  const prevScroll = dock.querySelector(".dock-body") ? dock.querySelector(".dock-body").scrollTop : 0;
-  dock.innerHTML = `
-    <div class="dock-head">桌面即時調校 (${CFG.version})</div>
-    <div class="dock-body">${buildQuickControlsHtml(true)}</div>
-    <div class="dock-foot">
-      <div class="btn-row">
-        <button class="dlg-btn primary" onclick="openExportConfig()">匯出 config.json</button>
-        <button class="dlg-btn" onclick="openSettings('advanced')">進階設定 ▸</button>
-      </div>
-      <div class="btn-row">
-        <button class="dlg-btn" onclick="toggleBool('sim_pc_dock')">隱藏側欄(純截圖)</button>
-        <button class="dlg-btn" onclick="flashScreen(); render(); showToast('已套用並重繪')">套用重繪</button>
-      </div>
-      <div class="modal-sub">${p.wx_city} ${p.wx_dist} | ${syncStatus}</div>
-    </div>`;
-  const newBody = dock.querySelector(".dock-body");
-  if (newBody) newBody.scrollTop = prevScroll;
-}
-
-function renderSettingsDialog() {
-  const p = getPrefs();
-  const tabsEl = document.getElementById("dlg-tabs");
-  const body = document.getElementById("dlg-body");
-  const prevDlgScroll = body ? body.scrollTop : 0;
-  const vTag = CFG.version ? ` [${CFG.version}]` : "";
-
-  if (settingsMode === "quick") {
-    tabsEl.style.display = "none";
-    document.getElementById("dlg-title").textContent = `快速面板${vTag}（設定中暫停刷新）`;
-    body.innerHTML = buildQuickControlsHtml(false);
-  } else {
-    tabsEl.style.display = "grid";
-    document.getElementById("dlg-title").textContent = `進階設定${vTag}`;
-    [1,2,3,4,5,6].forEach(n => { document.getElementById(`tab-${n}`).className = `dlg-btn ${activeTab === n ? "active" : ""}`; });
-
-    const styleNames = { high_contrast: "粗黑+底色", pure_black: "純黑框", classic: "灰字" };
-    const bgNames = { 0xFF: "無", 0xDD: "淺", 0xCC: "中淺", 0xBB: "中", 0xAA: "中深", 0x99: "深" };
-    const fgNames = { 0x00: "純黑", 0x33: "深灰", 0x55: "灰" };
-    const tempNames = { now: "目前氣溫", range: "高低區間", both: "目前+區間", off: "關" };
-    const sDaysNames = { weekdays: "一~五(避假)", weekdays_all: "一~五(含假)", daily: "每天", off: "關閉時段" };
-    const sModeNames = { stock: "看盤", year_cal: "年曆", month_cal: "月曆", rotate: "自動輪替" };
-    const rotNames = { all: "看盤/年/月", cal_only: "年曆/月曆", stock_year: "看盤/年曆", stock_month: "看盤/月曆" };
-    const fullRfNames = { 0: "僅切頁全刷", 1: "每次全刷", 5: "每5次", 10: "每10次", 30: "每30次" };
-
-    if (activeTab === 1) {
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('top_show_date')">頂列日期：${p.top_show_date !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('top_show_wday')">頂列星期：${p.top_show_wday !== false ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('top_show_time')">頂列時間：${p.top_show_time !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="cycleVal('top_font_size',[15,17,19,21,23,25])">頂列字級：${p.top_font_size || 19}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('top_show_left')">左上切換鈕：${p.top_show_left !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('top_show_battery')">右上電量%：${p.top_show_battery !== false ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('top_bar_overlay')">頂列省空：${p.top_bar_overlay !== false ? "浮動覆蓋" : "標準獨立"}</button>
-          <button class="dlg-btn" onclick="toggleBool('top_show_loc')">地名顯示：${p.top_show_loc ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="openLocPicker()">地點：${(p.wx_city || "").replace(/[市縣]$/,"")} ${p.wx_dist || ""}</button>
-          <button class="dlg-btn" onclick="cycleVal('wx_temp_mode',['now','range','both','off'])">氣溫：${tempNames[p.wx_temp_mode || 'now']}</button>
-        </div>
-        <div class="btn-row-3">
-          <button class="dlg-btn" onclick="toggleBool('wx_show_sky')">晴陰：${p.wx_show_sky !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('wx_show_humidity')">濕度：${p.wx_show_humidity ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('wx_show_rain')">降雨：${p.wx_show_rain !== false ? "開" : "關"}</button>
-        </div>`;
-    } else if (activeTab === 2) {
-      const yOff = Number.isFinite(Number(p.clock_y_offset)) ? Number(p.clock_y_offset) : -15;
-      const colY = Number.isFinite(Number(p.clock_colon_y)) ? Number(p.clock_colon_y) : 0;
-      const mCount = p.cal_layout === "months_9" ? 9 : (p.cal_layout === "months_3" ? 3 : 6);
-      const effH = getEffectiveClockPct(mCount);
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="selectCalLayout(['year_12','months_9','months_6','months_3'][(['year_12','months_9','months_6','months_3'].indexOf(getPrefs().cal_layout||'months_6')+1)%4])">版面：${LAYOUT_NAMES[p.cal_layout || 'months_6']}</button>
-          <button class="dlg-btn" onclick="cycleVal('clock_style',['horizontal','stacked'])">排列：${CLK_STYLE_NAMES[p.clock_style === 'stacked' ? 'stacked' : 'horizontal']}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('clock_pos',['top','middle','bottom'])">位置：${CLK_POS_NAMES[p.clock_pos || 'top']}</button>
-          <button class="dlg-btn" onclick="toggleBool('clock_24h')">時間制：${p.clock_24h !== false ? "24小時" : "12小時"}</button>
-        </div>
-        <div class="step-row-4">
-          <button class="dlg-btn" onclick="stepNum('clock_y_offset',-5,-50,50,-15)">▲上</button>
-          <div class="dlg-pill">${formatYOffsetLabel(yOff)}</div>
-          <button class="dlg-btn" onclick="setPrefAndRefresh('clock_y_offset',0)">置中</button>
-          <button class="dlg-btn" onclick="stepNum('clock_y_offset',5,-50,50,-15)">▼下</button>
-        </div>
-        <div class="step-row-4">
-          <button class="dlg-btn" onclick="stepNum('clock_colon_y',-1,-20,20,0)">: ▲上</button>
-          <div class="dlg-pill">冒號 : ${colY === 0 ? "自動(0)" : ((colY > 0 ? "+" : "") + colY)}</div>
-          <button class="dlg-btn" onclick="setPrefAndRefresh('clock_colon_y',0)">自動</button>
-          <button class="dlg-btn" onclick="stepNum('clock_colon_y',1,-20,20,0)">: ▼下</button>
-        </div>
-        <div class="step-row-4">
-          <button class="dlg-btn" onclick="stepNum('clock_fill_pct',-5,40,110,100)">－</button>
-          <div class="dlg-pill">字級 ${Number(p.clock_fill_pct) || 100}%</div>
-          <button class="dlg-btn" onclick="setPrefAndRefresh('clock_fill_pct',100)">撐滿</button>
-          <button class="dlg-btn" onclick="stepNum('clock_fill_pct',5,40,110,100)">＋</button>
-        </div>
-        <div class="step-row-4">
-          <button class="dlg-btn" onclick="stepHeightPct(-5)">－</button>
-          <div class="dlg-pill">區高 ${(Number(p.clock_height_pct) || 0) > 0 ? effH + "%" : "自動(" + effH + "%)"}</div>
-          <button class="dlg-btn" onclick="setPrefAndRefresh('clock_height_pct',0)">自動</button>
-          <button class="dlg-btn" onclick="stepHeightPct(5)">＋</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('clock_date_pos',POS_LIST)">日期角落：${POS_NAMES[p.clock_date_pos || 'bl']}</button>
-          <button class="dlg-btn" onclick="cycleVal('clock_wx_pos',POS_LIST)">天氣角落：${POS_NAMES[p.clock_wx_pos || 'br']}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('clock_sub_size',[14,16,18,20,22,24])">角落字級：${p.clock_sub_size || 18}</button>
-          <button class="dlg-btn" onclick="toggleBool('clock_divider')">分隔黑線：${p.clock_divider !== false ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('clock_tight')">數字字距：${p.clock_tight !== false ? "緊湊加大" : "標準"}</button>
-          <button class="dlg-btn" onclick="updateClockPartial(true); showToast('已模擬整分局部刷')">測試局部跳分</button>
-        </div>`;
-    } else if (activeTab === 3) {
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('style_mode',['high_contrast','pure_black','classic'])">假日樣式：${styleNames[p.style_mode] || p.style_mode}</button>
-          <button class="dlg-btn" onclick="toggleBool('cal_bold')">數字加粗：${p.cal_bold ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('wknd_bg_hex',[0xFF,0xDD,0xCC,0xBB,0xAA,0x99])">週末底色：${bgNames[p.wknd_bg_hex] || "0x" + p.wknd_bg_hex.toString(16).toUpperCase()}</button>
-          <button class="dlg-btn" onclick="cycleVal('wknd_fg_hex',[0x00,0x33,0x55])">週末字色：${fgNames[p.wknd_fg_hex] || "0x" + p.wknd_fg_hex.toString(16).toUpperCase()}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('text_scale',[90,100,110,120])">整體縮放：${p.text_scale}%</button>
-          <button class="dlg-btn" onclick="cycleVal('wd_style',['zh','en'])">星期格式：${p.wd_style === "en" ? "SMTWTFS" : "日一二"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('show_wd_header')">放大月星期欄：${p.show_wd_header !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('year_wd_header')">月曆星期欄：${p.year_wd_header ? "開" : "關"}</button>
-        </div>`;
-    } else if (activeTab === 4) {
-      const gridSpec = getStockGridSpec(p);
-      const chartNames = { auto: "自動(2/4開)", on: "全部開線圖", off: "純券商報價" };
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="lastStockSig=''; cycleVal('stock_layout',['dual','quad','grid6','grid8','grid12'],true)">股票格數：${gridSpec.label}</button>
-          <button class="dlg-btn" onclick="lastStockSig=''; cycleVal('stock_show_chart',['auto','on','off'],true)">線圖：${chartNames[p.stock_show_chart || 'auto']}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('stock_refresh_sec',[10,15,20,30,60,180,300],true)">報價更新：${p.stock_refresh_sec >= 60 ? (p.stock_refresh_sec/60)+"分" : p.stock_refresh_sec+"秒"}</button>
-          <button class="dlg-btn" onclick="openSlotPicker()">自訂股票代號(11檔) ▸</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('chart_full_day',[true,false])">時間軸：${p.chart_full_day !== false ? "全日固定" : "撐滿全寬"}</button>
-          <button class="dlg-btn" onclick="cycleVal('chart_sym_y',[true,false])">平盤置中：${p.chart_sym_y !== false ? "對稱置中" : "緊貼高低"}</button>
-        </div>
-        <div class="btn-row-3">
-          <button class="dlg-btn" onclick="toggleBool('chart_show_yaxis')">左刻度：${p.chart_show_yaxis !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('chart_show_xaxis')">底時間：${p.chart_show_xaxis !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('chart_show_grid')">格線：${p.chart_show_grid !== false ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('chart_show_hl')">高低標註：${p.chart_show_hl !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="cycleVal('chart_hl_mode',['smart','top','bottom'])">高低避讓：${({smart:'智慧避讓',top:'偏上方',bottom:'偏下方'})[p.chart_hl_mode || 'smart']}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('chart_show_vol')">成交量：${p.chart_show_vol !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="lastStockSig=''; render(); showToast('正在刷新報價')">立即刷新報價</button>
-        </div>`;
-    } else if (activeTab === 5) {
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="editWebTime('sched_start','主時段開始')">主時段開始：${p.sched_start || "09:00"}</button>
-          <button class="dlg-btn" onclick="editWebTime('sched_end','主時段結束')">主時段結束：${p.sched_end || "13:30"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('sched_days',['weekdays','weekdays_all','daily','off'])">適用日：${sDaysNames[p.sched_days || 'weekdays']}</button>
-          <button class="dlg-btn" onclick="cycleVal('sched_mode',['stock','year_cal','month_cal','rotate'])">主時段：${sModeNames[p.sched_mode || 'stock']}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('other_mode',['year_cal','month_cal','stock','rotate'])">其他時間：${sModeNames[p.other_mode || 'year_cal']}</button>
-          <button class="dlg-btn" onclick="cycleVal('idle_return_sec',[0,30,60,120,300,600])">閒置回排程：${p.idle_return_sec > 0 ? p.idle_return_sec + "秒" : "不自動回"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('rotate_set',['all','cal_only','stock_year','stock_month'])">輪替頁面：${rotNames[p.rotate_set || 'all']}</button>
-          <button class="dlg-btn" onclick="cycleVal('rotate_min',[1,3,5,10,15,30,60])">輪替間隔：${p.rotate_min || 5}分</button>
-        </div>`;
-    } else {
-      body.innerHTML = `
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('full_refresh_every',[0,30,10,5,1])">電子紙全刷：${fullRfNames[p.full_refresh_every] || (p.full_refresh_every + "次")}</button>
-          <button class="dlg-btn" onclick="cycleVal('settings_auto_close_sec',[0,60,180,300])">設定收回：${p.settings_auto_close_sec > 0 ? p.settings_auto_close_sec + "秒" : "不自動關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="cycleVal('weather_refresh_min',[15,30,60,120])">天氣更新：${p.weather_refresh_min}分</button>
-          <button class="dlg-btn" onclick="cycleVal('nav_return_sec',[30,60,120,300])">翻頁回今天：${p.nav_return_sec}秒</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('touch_log')">追蹤 Log：${p.touch_log ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="openLogViewer()">檢視/複製 Log</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="toggleBool('cloud_config_auto')">雲端自動同步：${p.cloud_config_auto !== false ? "開" : "關"}</button>
-          <button class="dlg-btn" onclick="toggleBool('sim_partial_hint')">局部刷動畫：${p.sim_partial_hint !== false ? "開" : "關"}</button>
-        </div>
-        <div class="btn-row">
-          <button class="dlg-btn" onclick="pullCloudConfigNow()">立即套用雲端 config</button>
-          <button class="dlg-btn" onclick="resetWebOverrides()">重置本機設定</button>
-        </div>`;
-    }
-    body.innerHTML += `<button class="dlg-btn" onclick="settingsMode='quick'; renderSettingsDialog()">◂ 返回快速面板（匯出 config.json）</button>`;
-  }
-
-  if (body) body.scrollTop = prevDlgScroll;
-  document.getElementById("sync-detail").textContent =
-    `app.lua：${syncStatus}${lastSyncTime ? " (" + lastSyncTime + ")" : ""} | config.json：${cloudConfigStatus} | ${p.wx_city} ${p.wx_dist}`;
-}
-
+/* ================= 定時排程、翻頁鍵與初始化 ================= */
 function scheduleStockTimer() {
   if (stockTimer) clearInterval(stockTimer);
   const sec = Math.max(15, Number(getPrefs().stock_refresh_sec) || 15);
   stockTimer = setInterval(() => {
-    if (currentView === "stock" && navigator.onLine && !isAnyModalOpen()) {
-      renderStockView(document.getElementById("view-root"), false);
+    if (currentView === "stock" && navigator.onLine && !isAnySubModalOpen()) {
+      renderStockView(document.getElementById("k-root"), false);
     }
   }, sec * 1000);
 }
 
 document.addEventListener("keydown", (e) => {
-  if (isAnyModalOpen()) return;
+  if (isAnySubModalOpen() || getPrefs().page_keys === false) return;
   const dir = (e.key === "ArrowRight" || e.key === "PageDown") ? 1 : ((e.key === "ArrowLeft" || e.key === "PageUp") ? -1 : 0);
   if (!dir) return;
   const now = new Date();
@@ -2477,48 +2495,40 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-window.addEventListener("resize", () => { if (currentView === "year") fitClockDigits(); });
-window.addEventListener("offline", () => { if (currentView === "stock") goYear(); else renderTopBar(); });
+window.addEventListener("resize", () => { updateStageScale(); if (currentView === "year") fitClockDigits(); });
+window.addEventListener("offline", () => { if (currentView === "stock") goYear(); else render(); });
 window.addEventListener("online", () => { getWeatherText(true); render(); });
 
 (async function init() {
   const now = new Date();
   ensureYearHolidays(now.getFullYear());
   ensureYearHolidays(now.getFullYear() + 1);
-  const initSched = getScheduledTargetMode();
-  lastSchedState = initSched.inSched;
+  lastSchedState = getScheduledTargetMode().inSched;
   render();
   scheduleExactMinuteTick();
   await syncFromAppLua(true);
   await getWeatherText(true);
   scheduleStockTimer();
+
   setTimeout(async () => {
     if (navigator.onLine && currentView !== "stock") {
-      const p = getPrefs();
-      const grid = getStockGridSpec(p);
-      const needChart = shouldShowStockChart(p, grid);
-      const list = getActiveStocks();
-      for (const item of list) {
-        if (!QUOTE_CACHE[item.code] || !QUOTE_CACHE[item.code].isLive) {
-          await fetchQuoteFast(item.code, needChart);
-        }
+      const p = getPrefs(), grid = getStockGridSpec(p), needChart = shouldShowStockChart(p, grid);
+      for (const item of getActiveStocks()) {
+        if (!QUOTE_CACHE[item.code] || !QUOTE_CACHE[item.code].isLive) await fetchQuoteFast(item.code, needChart);
       }
     }
   }, 1500);
 
   setInterval(() => {
-    if (isAnyModalOpen()) return;
+    if (isAnySubModalOpen()) return;
     const p = getPrefs();
     const { mode, inSched } = getScheduledTargetMode();
     const online = navigator.onLine;
-
-    if (lastSchedState !== null && lastSchedState !== inSched) {
-      manualOverride = false; rotateIdx = 0; lastRotateAt = 0;
-    }
+    if (lastSchedState !== null && lastSchedState !== inSched) manualOverride = false;
     lastSchedState = inSched;
     if (!online && currentView === "stock") { goYear(); return; }
 
-    const idleLim = p.idle_return_sec !== undefined ? p.idle_return_sec : CFG.idleLimitSec;
+    const idleLim = p.idle_return_sec !== undefined ? Number(p.idle_return_sec) : 120;
     if (idleLim > 0) {
       const desiredV = mode === "stock" ? (online ? "stock" : "year") : (mode === "month_cal" ? "three" : "year");
       if (manualOverride && currentView !== desiredV) {
@@ -2532,15 +2542,13 @@ window.addEventListener("online", () => { getWeatherText(true); render(); });
                    (currentView === "three" && (focusYear !== n.getFullYear() || focusMonth !== n.getMonth() + 1));
     if (isAway) {
       navAwaySeconds++;
-      if (navAwaySeconds >= (p.nav_return_sec || 60)) {
-        yearView = null; focusYear = n.getFullYear(); focusMonth = n.getMonth() + 1; navAwaySeconds = 0; render(); return;
+      if (navAwaySeconds >= (Number(p.nav_return_sec) || 60)) {
+        yearView = null; focusYear = n.getFullYear(); focusMonth = n.getMonth() + 1; navAwaySeconds = 0; render();
       }
     }
   }, 1000);
 
-  setInterval(() => {
-    if (!isAnyModalOpen()) { syncFromAppLua(false); getWeatherText(false); }
-  }, 60000);
+  setInterval(() => { if (!isAnySubModalOpen()) { syncFromAppLua(false); getWeatherText(false); } }, 60000);
 })();
 </script>
 </body>
