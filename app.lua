@@ -1,4 +1,4 @@
--- twstock.koplugin | v1.11.3 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
+-- twstock.koplugin | v1.11.4 (Kindle Voyage / KOReader 大時鐘＋多格看盤＋雲端設定版)
 local FrameContainer  = require("ui/widget/container/framecontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local InputContainer  = require("ui/widget/container/inputcontainer")
@@ -31,7 +31,7 @@ if not ok_su then socketutil = nil end
 pcall(function() https.TIMEOUT = 4 end)
 
 local App = {}
-local APP_VERSION = "v1.11.3"
+local APP_VERSION = "v1.11.4"
 
 -- 供 index.html 同步解析的核心排程與常數（維持變數名稱格式）
 local OPEN_HOUR, OPEN_MIN   = 9, 0
@@ -546,7 +546,8 @@ local function shortenHolidayName(desc)
 end
 
 local function extractTouchPos(arg, ges)
-    for _, ev in ipairs({ ges, arg }) do
+    for i = 1, 2 do
+        local ev = (i == 1) and ges or arg
         if type(ev) == "table" then
             if type(ev.pos) == "table" and ev.pos.x and ev.pos.y then return ev.pos.x, ev.pos.y end
             if type(ev.start_pos) == "table" and ev.start_pos.x and ev.start_pos.y then return ev.start_pos.x, ev.start_pos.y end
@@ -584,7 +585,8 @@ local function touchLog(ctx, ...)
         return
     end
     local parts = {}
-    for _, v in ipairs({ ... }) do parts[#parts + 1] = tostring(v) end
+    local n = select("#", ...)
+    for i = 1, n do parts[i] = tostring(select(i, ...)) end
     pcall(function()
         local f = io.open(TOUCH_LOG, "a")
         if not f then return end
@@ -2355,8 +2357,9 @@ function App:mountView(ctx, opts)
 
     local function guard(tag, fn)
         return function(...)
+            local n = select("#", ...)
             local args = { ... }
-            local ok, res = app:safeRun(ctx, tag, function() return fn(unpack(args)) end)
+            local ok, res = app:safeRun(ctx, tag, function() return fn(unpack(args, 1, n)) end)
             if ok then return res end
             return true
         end
@@ -3102,11 +3105,13 @@ function App:buildMonthGridRows(ctx, prefs, months, grid_w, sec_h, start_y, pad_
                 self:appendMonthDays(ctx, m_box, prefs, y, m, dim, first_wday, is_cur_m, now.day, day_w, day_h, prefs.cal_font_size or 19)
                 table.insert(m_row, m_box)
                 if c < 2 then table.insert(m_row, HorizontalSpan:new{ width = col_gap }) end
+                local actual_bw = day_w * 7
+                local actual_bh = title_h + wk_h + day_h * 6
                 month_rects[#month_rects + 1] = {
                     year = y, month = m,
-                    x = pad_x + c * (block_w + col_gap),
-                    y = start_y + r * (block_h + row_gap),
-                    w = block_w, h = block_h,
+                    x = pad_x + c * (actual_bw + col_gap),
+                    y = start_y + r * (actual_bh + row_gap),
+                    w = actual_bw + col_gap, h = actual_bh + row_gap,
                 }
             end
         end
